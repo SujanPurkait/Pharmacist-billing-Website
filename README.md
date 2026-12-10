@@ -9,6 +9,9 @@
 ![Vite](https://img.shields.io/badge/Vite-646CFF?style=for-the-badge&logo=vite&logoColor=white)
 ![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-38B2AC?style=for-the-badge&logo=tailwind-css&logoColor=white)
 
+
+[![GitHub stars](https://img.shields.io/github/stars/SujanPurkait/Pharmacist-billing-Website?style=for-the-badge&logo=github)](https://github.com/SujanPurkait/Pharmacist-billing-Website/stargazers) [![GitHub forks](https://img.shields.io/github/forks/SujanPurkait/Pharmacist-billing-Website?style=for-the-badge&logo=github)](https://github.com/SujanPurkait/Pharmacist-billing-Website/fork)
+
 </div>
 
 ---
@@ -66,7 +69,18 @@ Pharmacist-billing-Website/
 └── package.json
 ```
 
+---
+
+## 🤝 Contributing
+
+Contributions, issues, and feature requests are welcome!
+Feel free to check the [issues page](https://github.com/SujanPurkait/Pharmacist-billing-Website/issues) or open a pull request.
+
+## ⭐ Support
+
+If this project helped you, consider giving it a star ⭐ — it helps others discover it and motivates further development.
+
 ## 👨‍💻 Author
 
 **Sujan Purkait** — IT Engineer, Diamond Harbour, India
-📧 sujanpurkait@yahoo.com · 🌐 [github.com/SujanPurkait](https://github.com/SujanPurkait)
+📧 sujanpurkait@yahoo.com · 🌐 [sujanpurkait.github.io](https://sujanpurkait.github.io/) · 💻 [github.com/SujanPurkait](https://github.com/SujanPurkait)
