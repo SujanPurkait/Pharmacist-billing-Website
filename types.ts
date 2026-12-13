@@ -102,7 +102,9 @@ export interface Invoice {
   items: InvoiceItem[];
   totalAmount: number;
   gstTotal: number;
-  paymentMethod: 'Cash' | 'Card' | 'UPI';
+  paymentMethod: 'Cash' | 'Card' | 'UPI' | 'Due';
+  paidAmount?: number;
+  dueAmount?: number;
   refillReminder?: boolean;
   isChronic?: boolean;
   treatmentDuration?: number; // Days of supply
@@ -138,4 +140,9 @@ export interface ShopSettings {
   drugLicence: string;
   logoDataUrl: string;
   signatureDataUrl: string;
+}
+
+export interface SupplierDue {
+  id: string; name: string; phone: string;
+  totalDue: number; paid: number; dueDate: string; note?: string;
 }
