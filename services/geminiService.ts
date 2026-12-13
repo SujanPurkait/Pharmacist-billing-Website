@@ -1,9 +1,11 @@
 
 import { GoogleGenAI, Type } from "@google/genai";
 
-const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+const apiKey = process.env.API_KEY;
+const ai = apiKey ? new GoogleGenAI({ apiKey }) : null;
 
 export const getMedicalInsights = async (medicineName: string) => {
+  if (!ai) return 'AI insights are not configured (no Gemini API key).';
   try {
     const response = await ai.models.generateContent({
       model: "gemini-3-flash-preview",
@@ -21,7 +23,7 @@ export const getMedicalInsights = async (medicineName: string) => {
 };
 
 export const checkDrugInteractions = async (medicines: string[]) => {
-  if (medicines.length < 2) return null;
+  if (medicines.length < 2 || !ai) return null;
   try {
     const response = await ai.models.generateContent({
       model: "gemini-3-flash-preview",
@@ -37,6 +39,7 @@ export const checkDrugInteractions = async (medicines: string[]) => {
 };
 
 export const parsePrescription = async (text: string) => {
+    if (!ai) return { items: [] };
     try {
       const response = await ai.models.generateContent({
         model: "gemini-3-flash-preview",
