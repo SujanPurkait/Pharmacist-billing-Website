@@ -13,7 +13,7 @@ const ShopSettingsModal: React.FC<{ settings: ShopSettings; onSave: (s: ShopSett
   const field = (label: string, key: keyof ShopSettings, placeholder = '') => (
     <label className="block">
       <span className="text-xs font-black uppercase tracking-widest text-slate-400">{label}</span>
-      <input value={form[key]} placeholder={placeholder} onChange={e => setForm({ ...form, [key]: e.target.value })}
+      <input value={form[key] || ''} placeholder={placeholder} onChange={e => setForm({ ...form, [key]: e.target.value })}
         className="mt-1 w-full px-4 py-3 bg-slate-50 rounded-2xl text-sm font-bold border border-slate-200 focus:ring-2 focus:ring-emerald-500 outline-none" />
     </label>
   );
@@ -40,6 +40,7 @@ const ShopSettingsModal: React.FC<{ settings: ShopSettings; onSave: (s: ShopSett
         </div>
         <p className="text-xs font-bold text-slate-400">These details appear on printed and PDF bills. Saved on this device.</p>
         {field('Shop Name', 'shopName', 'e.g. City Medical Store')}
+        {field('Business Owner Name', 'ownerName', 'e.g. Your full name')}
         {field('Address', 'address', 'Shop address')}
         {field('Phone', 'phone', 'Phone number')}
         {field('GSTIN', 'gstin', 'GSTIN')}
