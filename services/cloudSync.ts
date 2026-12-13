@@ -17,6 +17,7 @@ export interface TrustMedsState {
   expenses: unknown[];
   returnLogs: unknown[];
   shopSettings: Record<string, unknown>;
+  suppliers?: unknown[];
 }
 
 export async function getSession(): Promise<Session | null> {
@@ -68,4 +69,32 @@ export async function pushState(userId: string, state: TrustMedsState) {
     .from('trustmeds_state')
     .upsert({ user_id: userId, data: state, updated_at: new Date().toISOString() });
   if (error) throw error;
+}
+
+/** Email OTP: sends a code (and/or magic link, per Supabase email template). */
+export async function sendEmailOtp(email: string) {
+  if (!supabase) throw new Error('Cloud sync is not configured yet.');
+  const { error } = await supabase.auth.signInWithOtp({
+    email, options: { shouldCreateUser: true, emailRedirectTo: window.location.href },
+  });
+  if (error) throw error;
+}
+export async function verifyEmailOtp(email: string, token: string) {
+  if (!supabase) throw new Error('Cloud sync is not configured yet.');
+  const { data, error } = await supabase.auth.verifyOtp({ email, token, type: 'email' });
+  if (error) throw error;
+  return data.session;
+}
+/** Phone SMS OTP: code-ready, but Supabase needs a paid SMS provider
+ *  (Twilio/MessageBird/Vonage/Textlocal) configured in Auth settings. */
+export async function sendPhoneOtp(phone: string) {
+  if (!supabase) throw new Error('Cloud sync is not configured yet.');
+  const { error } = await supabase.auth.signInWithOtp({ phone });
+  if (error) throw error;
+}
+export async function verifyPhoneOtp(phone: string, token: string) {
+  if (!supabase) throw new Error('Cloud sync is not configured yet.');
+  const { data, error } = await supabase.auth.verifyOtp({ phone, token, type: 'sms' });
+  if (error) throw error;
+  return data.session;
 }
