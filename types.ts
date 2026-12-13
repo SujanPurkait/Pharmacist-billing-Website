@@ -128,3 +128,13 @@ export interface DashboardStats {
   todaySales: number;
   monthlyProfit: number;
 }
+
+export interface ShopSettings {
+  shopName: string;
+  address: string;
+  phone: string;
+  gstin: string;
+  drugLicence: string;
+  logoDataUrl: string;
+  signatureDataUrl: string;
+}
