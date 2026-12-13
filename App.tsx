@@ -1,5 +1,5 @@
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { 
   LayoutDashboard, 
   Package, 
@@ -30,6 +30,8 @@ import Accounting from './components/Accounting';
 import Analytics from './components/Analytics';
 import Customers from './components/Customers';
 import ShopSettingsModal from './components/ShopSettingsModal';
+import CloudLoginModal from './components/CloudLoginModal';
+import { cloudConfigured, getSession, onAuthChange, pullState, pushState } from './services/cloudSync';
 import { ShopSettings } from './types';
 
 // Mock Initial Data
@@ -92,8 +94,56 @@ const App: React.FC = () => {
   const [invoices, setInvoices] = useState<Invoice[]>(() => load('invoices', []));
   const [expenses, setExpenses] = useState<Expense[]>(() => load('expenses', []));
   const [returnLogs, setReturnLogs] = useState<ReturnLog[]>(() => load('returnLogs', []));
-  const [shopSettings, setShopSettings] = useState<ShopSettings>(() => load('shopSettings', { shopName: 'TrustMeds', address: '', phone: '', gstin: '', drugLicence: '', logoDataUrl: '', signatureDataUrl: '' }));
+  const [shopSettings, setShopSettings] = useState<ShopSettings>(() => load('shopSettings', { shopName: 'TrustMeds', ownerName: '', address: '', phone: '', gstin: '', drugLicence: '', logoDataUrl: '', signatureDataUrl: '' }));
   const [showShopSettings, setShowShopSettings] = useState(false);
+  const [showCloud, setShowCloud] = useState(false);
+  const [cloudUser, setCloudUser] = useState<{id:string;email?:string}|null>(null);
+  const [syncStatus, setSyncStatus] = useState(cloudConfigured ? 'Not logged in — data saved in this browser only' : 'Cloud not set up — data saved in this browser only');
+  const ownerDisplayName = (shopSettings.ownerName || '').trim()
+    || (cloudUser?.email ? cloudUser.email.split('@')[0].replace(/[._-]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase()) : '')
+    || 'Business Owner';
+  const ownerInitials = ownerDisplayName.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('') || 'BO';
+  const applyingRemote = useRef(false);
+  useEffect(() => {
+    if (!cloudConfigured) return;
+    getSession().then(s => setCloudUser(s?.user ?? null));
+    return onAuthChange(s => setCloudUser(s?.user ?? null));
+  }, []);
+  // On login: pull cloud data (cloud wins if present), otherwise upload local data.
+  useEffect(() => {
+    if (!cloudUser) return;
+    (async () => {
+      try {
+        setSyncStatus('Syncing…');
+        const remote: any = await pullState(cloudUser.id);
+        if (remote) {
+          applyingRemote.current = true;
+          if (Array.isArray(remote.medicines)) setMedicines(remote.medicines);
+          if (Array.isArray(remote.customers)) setCustomers(remote.customers);
+          if (Array.isArray(remote.invoices)) setInvoices(remote.invoices);
+          if (Array.isArray(remote.expenses)) setExpenses(remote.expenses);
+          if (Array.isArray(remote.returnLogs)) setReturnLogs(remote.returnLogs);
+          if (remote.shopSettings) setShopSettings(remote.shopSettings);
+          setTimeout(() => { applyingRemote.current = false; }, 500);
+          setSyncStatus('Synced ✓ (downloaded from cloud)');
+        } else {
+          await pushState(cloudUser.id, { medicines, customers, invoices, expenses, returnLogs, shopSettings } as any);
+          setSyncStatus('Synced ✓ (uploaded to cloud)');
+        }
+      } catch (e:any) { setSyncStatus('Sync failed: ' + (e?.message || 'check connection')); }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cloudUser?.id]);
+  // Debounced push on any data change while logged in.
+  useEffect(() => {
+    if (!cloudUser || applyingRemote.current) return;
+    const t = setTimeout(() => {
+      pushState(cloudUser.id, { medicines, customers, invoices, expenses, returnLogs, shopSettings } as any)
+        .then(() => setSyncStatus('Synced ✓ ' + new Date().toLocaleTimeString()))
+        .catch((e:any) => setSyncStatus('Sync failed: ' + (e?.message || 'offline?')));
+    }, 1200);
+    return () => clearTimeout(t);
+  }, [cloudUser, medicines, customers, invoices, expenses, returnLogs, shopSettings]);
   useEffect(() => { try { localStorage.setItem('trustmeds:shopSettings', JSON.stringify(shopSettings)); } catch {} }, [shopSettings]);
   useEffect(() => { try {
     localStorage.setItem('trustmeds:medicines', JSON.stringify(medicines));
@@ -230,10 +280,10 @@ const App: React.FC = () => {
         </nav>
 
         <div className="p-6 border-t border-slate-800 flex flex-col gap-4">
-           <div className={`flex items-center gap-3 px-4 py-2 rounded-xl border ${isOnline ? 'border-emerald-900/50 bg-emerald-950/20 text-emerald-400' : 'border-rose-900 bg-rose-950 text-rose-400'}`}>
+           <button onClick={() => setShowCloud(true)} title={syncStatus} className={`flex items-center gap-3 px-4 py-2 rounded-xl border ${cloudUser && isOnline ? 'border-emerald-900/50 bg-emerald-950/20 text-emerald-400' : 'border-slate-700 bg-slate-800/50 text-slate-300'}`}>
               <Cloud size={16} />
-              {isSidebarOpen && <span className="text-[10px] font-black uppercase tracking-widest">{isOnline ? 'Cloud Synced' : 'Offline Mode'}</span>}
-           </div>
+              {isSidebarOpen && <span className="text-[10px] font-black uppercase tracking-widest">{!isOnline ? 'Offline Mode' : cloudUser ? 'Cloud Synced' : 'Cloud Login'}</span>}
+           </button>
            <button onClick={() => setIsSidebarOpen(!isSidebarOpen)} className="p-4 text-slate-500 hover:text-white rounded-xl flex items-center justify-center">
             {isSidebarOpen ? <X size={20} /> : <Menu size={20} />}
            </button>
@@ -258,15 +308,15 @@ const App: React.FC = () => {
               <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-300" size={18} />
               <input type="text" placeholder="Global Inventory Search..." className="pl-12 pr-6 py-3 bg-slate-50 rounded-2xl text-xs font-bold border-none focus:ring-2 focus:ring-emerald-500 w-72 transition-all" />
             </div>
-            <div className="flex items-center gap-3 pl-6 border-l border-slate-100">
+            <button onClick={()=>setShowShopSettings(true)} title="Business owner — click to edit in Shop Settings" className="flex items-center gap-3 pl-6 border-l border-slate-100 text-left">
               <div className="text-right">
-                <p className="text-[10px] font-black text-slate-400 uppercase leading-none">Anand D.</p>
-                <p className="text-[9px] font-bold text-emerald-500 uppercase mt-1">Lead Pharmacist</p>
+                <p className="text-[10px] font-black text-slate-700 uppercase leading-none max-w-[160px] truncate">{ownerDisplayName}</p>
+                <p className="text-[9px] font-bold text-emerald-500 uppercase mt-1">Business Owner</p>
               </div>
               <div className="h-12 w-12 bg-slate-900 rounded-2xl flex items-center justify-center text-white font-black text-lg border-2 border-slate-100 shadow-sm">
-                AD
+                {ownerInitials}
               </div>
-            </div>
+            </button>
           </div>
         </header>
 
@@ -281,6 +331,7 @@ const App: React.FC = () => {
           {activeTab === 'customers' && <Customers customers={customers} onAdd={(c)=>setCustomers([...customers, c])} onUpdate={(c)=>setCustomers(customers.map(x=>x.id===c.id?c:x))} onDelete={(id)=>setCustomers(customers.filter(x=>x.id!==id))} />}
         </div>
       </main>
+      {showCloud && <CloudLoginModal userEmail={cloudUser?.email ?? null} syncStatus={syncStatus} onClose={()=>setShowCloud(false)} />}
       {showShopSettings && <ShopSettingsModal settings={shopSettings} onSave={setShopSettings} onClose={()=>setShowShopSettings(false)} />}
     </div>
   );

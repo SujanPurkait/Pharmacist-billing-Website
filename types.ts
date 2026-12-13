@@ -131,6 +131,7 @@ export interface DashboardStats {
 
 export interface ShopSettings {
   shopName: string;
+  ownerName?: string;
   address: string;
   phone: string;
   gstin: string;
