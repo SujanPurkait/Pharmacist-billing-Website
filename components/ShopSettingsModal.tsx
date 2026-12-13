@@ -33,7 +33,7 @@ const ShopSettingsModal: React.FC<{ settings: ShopSettings; onSave: (s: ShopSett
   );
   return (
     <div className="fixed inset-0 z-[130] flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm no-print">
-      <div className="bg-white rounded-[28px] w-full max-w-lg max-h-[92vh] overflow-y-auto p-8 space-y-5 shadow-2xl">
+      <div className="bg-white rounded-[28px] w-full max-w-lg max-h-[90vh] overflow-y-auto p-8 space-y-5 shadow-2xl">
         <div className="flex items-center justify-between">
           <h2 className="text-xl font-black text-slate-900">Shop Settings</h2>
           <button onClick={onClose} className="p-2 hover:bg-slate-100 rounded-full"><X size={20} /></button>
@@ -45,6 +45,7 @@ const ShopSettingsModal: React.FC<{ settings: ShopSettings; onSave: (s: ShopSett
         {field('Phone', 'phone', 'Phone number')}
         {field('GSTIN', 'gstin', 'GSTIN')}
         {field('Drug Licence No.', 'drugLicence', 'Drug licence number')}
+        {field('UPI ID (for QR / payment on bills)', 'upiId', 'e.g. yourshop@okhdfcbank')}
         {imageField('Shop Logo', 'logoDataUrl')}
         {imageField('Signature (for bills)', 'signatureDataUrl')}
         <div className="flex gap-3 pt-2">

@@ -22,8 +22,15 @@ const Procurement: React.FC<ProcurementProps> = ({ medicines }) => {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [isPOModalOpen, setIsPOModalOpen] = useState(false);
   const [poNumber] = useState(`PO-${Date.now()}`);
+  const [orderQty, setOrderQty] = useState<Record<string, number>>({});
 
-  const calculateTotalStock = (med: Medicine) => med.batches.reduce((sum, b) => sum + b.stock, 0);
+  const todayStart = new Date(); todayStart.setHours(0, 0, 0, 0);
+  const isExpiredBatch = (expiryDate: string) => new Date(expiryDate) < todayStart;
+  // Procurement decisions use sellable stock only — expired stock cannot be sold.
+  const calculateTotalStock = (med: Medicine) => med.batches.filter(b => !isExpiredBatch(b.expiryDate)).reduce((sum, b) => sum + b.stock, 0);
+  const expiredStock = (med: Medicine) => med.batches.filter(b => isExpiredBatch(b.expiryDate)).reduce((sum, b) => sum + b.stock, 0);
+  const suggestedQty = (med: Medicine) => Math.max(med.minThreshold * 2 - calculateTotalStock(med), med.minThreshold, 1);
+  const qtyFor = (med: Medicine) => orderQty[med.id] ?? suggestedQty(med);
 
   const lowStockMedicines = useMemo(() => {
     return medicines.filter(med => calculateTotalStock(med) <= med.minThreshold);
@@ -55,7 +62,7 @@ const Procurement: React.FC<ProcurementProps> = ({ medicines }) => {
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 no-print">
         <div>
           <h2 className="text-2xl font-black text-slate-800">Procurement & Purchase Orders</h2>
-          <p className="text-slate-500 font-medium">Generate orders for items falling below minimum stock thresholds.</p>
+          <p className="text-slate-500 font-medium">Generate orders for items falling below minimum stock thresholds. {lowStockMedicines.length} of {medicines.length} item{medicines.length === 1 ? '' : 's'} need reordering (sellable stock only; expired stock excluded).</p>
         </div>
         <div className="flex items-center gap-3">
           <button 
@@ -84,7 +91,7 @@ const Procurement: React.FC<ProcurementProps> = ({ medicines }) => {
                   <th className="px-6 py-4 w-12"></th>
                   <th className="px-6 py-4 text-xs font-bold text-slate-500 uppercase tracking-wider">Medicine Name</th>
                   <th className="px-6 py-4 text-xs font-bold text-slate-500 uppercase tracking-wider">Manufacturer</th>
-                  <th className="px-6 py-4 text-xs font-bold text-slate-500 uppercase tracking-wider">Current Stock</th>
+                  <th className="px-6 py-4 text-xs font-bold text-slate-500 uppercase tracking-wider">Sellable Stock</th>
                   <th className="px-6 py-4 text-xs font-bold text-slate-500 uppercase tracking-wider">Min Threshold</th>
                   <th className="px-6 py-4 text-xs font-bold text-slate-500 uppercase tracking-wider text-right pr-12">Price (Unit)</th>
                 </tr>
@@ -105,7 +112,7 @@ const Procurement: React.FC<ProcurementProps> = ({ medicines }) => {
                         </div>
                       </td>
                       <td className="px-6 py-4">
-                        <p className="font-bold text-slate-800">{med.name}</p>
+                        <p className="font-bold text-slate-800">{med.name}{expiredStock(med) > 0 && <span className="ml-2 px-2 py-0.5 bg-red-600 text-white rounded-full text-[9px] font-black uppercase">Expired {expiredStock(med)} excluded</span>}</p>
                         <p className="text-xs text-slate-400">{med.genericName}</p>
                       </td>
                       <td className="px-6 py-4 font-medium text-slate-600">{med.manufacturer}</td>
@@ -158,9 +165,8 @@ const Procurement: React.FC<ProcurementProps> = ({ medicines }) => {
               <div className="flex flex-col md:flex-row justify-between gap-6">
                 <div className="space-y-1">
                   <p className="text-xs font-bold text-slate-400 uppercase">From:</p>
-                  <p className="font-bold text-slate-800">MediStock Pro Pharmacy</p>
-                  <p className="text-sm text-slate-500">123 Health Avenue, Suite 101</p>
-                  <p className="text-sm text-slate-500">Pharma City, India - 54321</p>
+                  <p className="font-bold text-slate-800">TrustMeds Pharmacy</p>
+                  <p className="text-sm text-slate-500">Shop name and address as saved in Shop Settings</p>
                 </div>
                 <div className="space-y-1 md:text-right">
                   <p className="text-xs font-bold text-slate-400 uppercase">Order Date:</p>
@@ -179,8 +185,6 @@ const Procurement: React.FC<ProcurementProps> = ({ medicines }) => {
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {selectedMedicines.map(med => {
-                      const stock = calculateTotalStock(med);
-                      const suggestedOrder = med.minThreshold * 2 - stock;
                       return (
                         <tr key={med.id}>
                           <td className="py-4">
@@ -189,9 +193,11 @@ const Procurement: React.FC<ProcurementProps> = ({ medicines }) => {
                           </td>
                           <td className="py-4 font-medium text-slate-600">{med.manufacturer}</td>
                           <td className="py-4 text-right">
-                            <input 
-                              type="number" 
-                              defaultValue={suggestedOrder > 0 ? suggestedOrder : med.minThreshold}
+                            <input
+                              type="number"
+                              min="0"
+                              value={qtyFor(med)}
+                              onChange={e => setOrderQty(prev => ({ ...prev, [med.id]: Math.max(0, parseInt(e.target.value) || 0) }))}
                               className="w-20 px-3 py-1 bg-white border border-slate-200 rounded-lg text-right font-bold text-indigo-600 focus:ring-2 focus:ring-indigo-500 outline-none"
                             />
                           </td>
@@ -243,9 +249,7 @@ const Procurement: React.FC<ProcurementProps> = ({ medicines }) => {
           </div>
           <div className="text-right">
             <h2 className="text-xl font-bold uppercase tracking-widest text-slate-400 mb-1">From</h2>
-            <h2 className="text-lg font-black">MediStock Pro</h2>
-            <p className="text-sm">123 Health Avenue, Suite 101</p>
-            <p className="text-sm">Pharma City, India - 54321</p>
+            <h2 className="text-lg font-black">TrustMeds Pharmacy</h2>
             <p className="text-sm font-bold mt-2">{new Date().toLocaleDateString('en-IN')}</p>
           </div>
         </div>
@@ -269,7 +273,7 @@ const Procurement: React.FC<ProcurementProps> = ({ medicines }) => {
                   </td>
                   <td className="py-4">{med.manufacturer}</td>
                   <td className="py-4 text-right font-bold text-lg">
-                    {med.minThreshold * 2 - calculateTotalStock(med)}
+                    {qtyFor(med)}
                   </td>
                 </tr>
               ))}
@@ -283,7 +287,7 @@ const Procurement: React.FC<ProcurementProps> = ({ medicines }) => {
             <p className="text-xs font-black uppercase tracking-widest">Authorized Purchase Signature</p>
           </div>
           <div className="text-right">
-            <p className="text-[10px] text-slate-400 italic">This is an official procurement document generated via MediStock Pro.</p>
+            <p className="text-[10px] text-slate-400 italic">This is an official procurement document generated via TrustMeds.</p>
           </div>
         </div>
       </div>

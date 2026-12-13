@@ -25,18 +25,24 @@ interface ExpiryTrackerProps {
 const ExpiryTracker: React.FC<ExpiryTrackerProps> = ({ medicines, onUpdateMedicine, onAddReturnLog, returnLogs }) => {
   const [returnModalData, setReturnModalData] = useState<{ medicine: Medicine, batch: Batch } | null>(null);
   const [returnReason, setReturnReason] = useState('Expired');
-  
-  const today = new Date();
-  const threeMonthsFromNow = new Date();
+  const [discountData, setDiscountData] = useState<{ medicine: Medicine, batch: Batch } | null>(null);
+  const [discountPct, setDiscountPct] = useState('10');
+  const [discountMsg, setDiscountMsg] = useState('');
+
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const threeMonthsFromNow = new Date(today);
   threeMonthsFromNow.setMonth(today.getMonth() + 3);
-  
-  // Extract all batches across all medicines that are expired or expiring soon
+
+  // Only batches that actually hold stock count towards the KPIs and lists.
+  // Expired = expiry date before today; expiring soon = expiry from today
+  // up to 90 days ahead. Expired stock is never sellable.
   const expiredBatches: { medicine: Medicine, batch: Batch }[] = [];
   const expiringSoonBatches: { medicine: Medicine, batch: Batch }[] = [];
 
   medicines.forEach(med => {
     med.batches.forEach(batch => {
-      const expDate = new Date(batch.expiryDate);
+      if (batch.stock <= 0) return;
+      const expDate = new Date(batch.expiryDate); expDate.setHours(0, 0, 0, 0);
       if (expDate < today) {
         expiredBatches.push({ medicine: med, batch });
       } else if (expDate <= threeMonthsFromNow) {
@@ -44,6 +50,46 @@ const ExpiryTracker: React.FC<ExpiryTrackerProps> = ({ medicines, onUpdateMedici
       }
     });
   });
+  const expiredUnits = expiredBatches.reduce((a, x) => a + x.batch.stock, 0);
+  const expiringUnits = expiringSoonBatches.reduce((a, x) => a + x.batch.stock, 0);
+
+  const addHistory = (batch: Batch, delta: number, newTotal: number, reason: string): Batch => ({
+    ...batch,
+    stock: newTotal,
+    adjustmentHistory: [
+      ...(batch.adjustmentHistory || []),
+      { id: `adj-${Date.now()}`, date: new Date().toISOString(), delta, newTotal, reason, user: 'Expiry Tracker' },
+    ],
+  });
+
+  const handleDispose = (medicine: Medicine, batch: Batch) => {
+    if (!confirm(`Dispose expired batch ${batch.batchNumber} of ${medicine.name} (${batch.stock} units)? Stock will become 0. This cannot be undone.`)) return;
+    onUpdateMedicine({
+      ...medicine,
+      batches: medicine.batches.map(b => b.id === batch.id
+        ? addHistory(b, -b.stock, 0, 'Disposed — expired batch removed from stock')
+        : b),
+    });
+    setDiscountMsg(`Expired batch ${batch.batchNumber} of ${medicine.name} disposed (stock set to 0).`);
+  };
+
+  const handleApplyDiscount = () => {
+    if (!discountData) return;
+    const pct = Math.min(90, Math.max(1, parseFloat(discountPct) || 0));
+    if (!pct) return;
+    const { medicine, batch } = discountData;
+    const oldPrice = medicine.price;
+    const newPrice = Math.round(oldPrice * (1 - pct / 100) * 100) / 100;
+    onUpdateMedicine({
+      ...medicine,
+      price: newPrice,
+      batches: medicine.batches.map(b => b.id === batch.id
+        ? addHistory(b, 0, b.stock, `Discount ${pct}% applied for near-expiry batch ${batch.batchNumber}: price Rs ${oldPrice} -> Rs ${newPrice}`)
+        : b),
+    });
+    setDiscountMsg(`${pct}% discount applied to ${medicine.name}: price ₹${oldPrice.toLocaleString('en-IN')} → ₹${newPrice.toLocaleString('en-IN')} (batch ${batch.batchNumber}, expires ${new Date(batch.expiryDate).toLocaleDateString('en-IN')}).`);
+    setDiscountData(null);
+  };
 
   const handleOpenReturnModal = (medicine: Medicine, batch: Batch) => {
     setReturnReason('Expired');
@@ -78,9 +124,10 @@ const ExpiryTracker: React.FC<ExpiryTrackerProps> = ({ medicines, onUpdateMedici
 
     onAddReturnLog(newLog);
 
-    // 2. Update Medicine Stock (deduct batch stock)
-    const updatedBatches = medicine.batches.map(b => 
-      b.id === batch.id ? { ...b, stock: b.stock - returnQty } : b
+    // 2. Update Medicine Stock (deduct batch stock, never below 0)
+    const qty = Math.min(Math.max(0, returnQty || 0), batch.stock);
+    const updatedBatches = medicine.batches.map(b =>
+      b.id === batch.id ? addHistory(b, -qty, b.stock - qty, `Returned to supplier (RMA): ${finalReason}`) : b
     );
     onUpdateMedicine({ ...medicine, batches: updatedBatches });
 
@@ -89,6 +136,17 @@ const ExpiryTracker: React.FC<ExpiryTrackerProps> = ({ medicines, onUpdateMedici
 
   return (
     <div className="space-y-12 pb-20">
+      {discountMsg && <div className="bg-emerald-600 text-white font-bold text-sm px-6 py-4 rounded-3xl shadow-xl">{discountMsg}</div>}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+        <div className="bg-red-50 border border-red-100 rounded-[32px] p-6">
+          <p className="text-[10px] font-black uppercase tracking-widest text-red-500">Expired Batches (not sellable)</p>
+          <p className="text-3xl font-black text-red-700 mt-1">{expiredBatches.length} <span className="text-sm font-bold">batches · {expiredUnits} units</span></p>
+        </div>
+        <div className="bg-amber-50 border border-amber-100 rounded-[32px] p-6">
+          <p className="text-[10px] font-black uppercase tracking-widest text-amber-600">Expiring in Next 90 Days</p>
+          <p className="text-3xl font-black text-amber-700 mt-1">{expiringSoonBatches.length} <span className="text-sm font-bold">batches · {expiringUnits} units</span></p>
+        </div>
+      </div>
       <section>
         <div className="flex items-center gap-3 mb-6">
           <div className="bg-red-100 p-3 rounded-2xl">
@@ -106,8 +164,9 @@ const ExpiryTracker: React.FC<ExpiryTrackerProps> = ({ medicines, onUpdateMedici
               key={`${medicine.id}-${batch.id}`} 
               medicine={medicine} 
               batch={batch} 
-              status="expired" 
+              status="expired"
               onReturn={() => handleOpenReturnModal(medicine, batch)}
+              onDispose={() => handleDispose(medicine, batch)}
             />
           )) : (
             <div className="col-span-full py-12 bg-white rounded-3xl border border-dashed border-slate-200 flex flex-col items-center justify-center text-slate-400">
@@ -135,8 +194,9 @@ const ExpiryTracker: React.FC<ExpiryTrackerProps> = ({ medicines, onUpdateMedici
               key={`${medicine.id}-${batch.id}`} 
               medicine={medicine} 
               batch={batch} 
-              status="expiring" 
+              status="expiring"
               onReturn={() => handleOpenReturnModal(medicine, batch)}
+              onDiscount={() => { setDiscountPct('10'); setDiscountData({ medicine, batch }); }}
             />
           )) : (
             <div className="col-span-full py-12 bg-white rounded-3xl border border-dashed border-slate-200 flex flex-col items-center justify-center text-slate-400">
@@ -206,7 +266,7 @@ const ExpiryTracker: React.FC<ExpiryTrackerProps> = ({ medicines, onUpdateMedici
       {/* Return Merchandise Authorization Modal */}
       {returnModalData && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="bg-white rounded-[40px] w-full max-w-xl shadow-2xl overflow-hidden animate-in zoom-in duration-300">
+          <div className="bg-white rounded-[40px] w-full max-w-xl max-h-[90vh] overflow-y-auto shadow-2xl animate-in zoom-in duration-300">
             <div className="p-8 bg-indigo-900 text-white flex justify-between items-center">
               <div className="flex items-center gap-4">
                 <div className="bg-white/20 p-3 rounded-2xl">
@@ -293,6 +353,31 @@ const ExpiryTracker: React.FC<ExpiryTrackerProps> = ({ medicines, onUpdateMedici
           </div>
         </div>
       )}
+      {discountData && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200">
+          <div className="bg-white rounded-[40px] w-full max-w-md max-h-[90vh] overflow-y-auto shadow-2xl p-6 md:p-8 animate-in zoom-in duration-300">
+            <div className="flex justify-between items-start mb-4">
+              <h2 className="text-xl font-black text-slate-900">Apply Discount</h2>
+              <button onClick={() => setDiscountData(null)} className="p-2 hover:bg-slate-100 rounded-full"><X size={20} /></button>
+            </div>
+            <p className="text-sm font-bold text-slate-600">{discountData.medicine.name} · Batch {discountData.batch.batchNumber}</p>
+            <p className="text-xs font-bold text-slate-400 mt-1">Expires {new Date(discountData.batch.expiryDate).toLocaleDateString('en-IN')} · Stock {discountData.batch.stock} units · Current price ₹{discountData.medicine.price.toLocaleString('en-IN')}</p>
+            <label className="block mt-6">
+              <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">Discount %</span>
+              <input type="number" min="1" max="90" value={discountPct} onChange={e => setDiscountPct(e.target.value)}
+                className="mt-1 w-full p-4 bg-slate-50 border-none rounded-2xl focus:ring-2 focus:ring-amber-500 outline-none font-black text-amber-700" />
+            </label>
+            {parseFloat(discountPct) > 0 && (
+              <p className="mt-3 text-sm font-black text-emerald-600">New price: ₹{(Math.round(discountData.medicine.price * (1 - Math.min(90, parseFloat(discountPct) || 0) / 100) * 100) / 100).toLocaleString('en-IN')}</p>
+            )}
+            <p className="mt-3 text-[11px] font-bold text-slate-400">Price is stored per medicine, so the discounted price applies to this medicine's selling price. The discount is recorded in the batch audit history.</p>
+            <div className="flex gap-3 mt-6">
+              <button onClick={() => setDiscountData(null)} className="flex-1 py-3.5 bg-slate-100 text-slate-600 font-bold rounded-2xl">Cancel</button>
+              <button onClick={handleApplyDiscount} disabled={!(parseFloat(discountPct) > 0)} className="flex-1 py-3.5 bg-amber-600 text-white font-bold rounded-2xl hover:bg-amber-700 disabled:opacity-50">Apply Discount</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
@@ -302,10 +387,15 @@ interface ExpiryBatchCardProps {
   batch: Batch;
   status: 'expired' | 'expiring';
   onReturn: () => void;
+  onDispose?: () => void;
+  onDiscount?: () => void;
 }
 
-const ExpiryBatchCard: React.FC<ExpiryBatchCardProps> = ({ medicine, batch, status, onReturn }) => {
-  const daysLeft = Math.ceil((new Date(batch.expiryDate).getTime() - new Date().getTime()) / (1000 * 3600 * 24));
+const ExpiryBatchCard: React.FC<ExpiryBatchCardProps> = ({ medicine, batch, status, onReturn, onDispose, onDiscount }) => {
+  const todayStart = new Date(); todayStart.setHours(0, 0, 0, 0);
+  const expStart = new Date(batch.expiryDate); expStart.setHours(0, 0, 0, 0);
+  const daysLeft = Math.round((expStart.getTime() - todayStart.getTime()) / (1000 * 3600 * 24));
+  const discountNote = [...(batch.adjustmentHistory || [])].reverse().find(a => (a.reason || '').startsWith('Discount'));
 
   if (batch.stock <= 0) return null; // Don't show empty batches in expiry tracker
 
@@ -318,7 +408,7 @@ const ExpiryBatchCard: React.FC<ExpiryBatchCardProps> = ({ medicine, batch, stat
           <span className={`px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest ${
             status === 'expired' ? 'bg-red-100 text-red-600' : 'bg-amber-100 text-amber-600'
           }`}>
-            {status === 'expired' ? 'Expired' : `${daysLeft} Days Remaining`}
+            {status === 'expired' ? 'Expired — Not Sellable' : daysLeft === 0 ? 'Expires Today' : `${daysLeft} Days Remaining`}
           </span>
           <Layers className="text-slate-300" size={18} />
         </div>
@@ -339,16 +429,25 @@ const ExpiryBatchCard: React.FC<ExpiryBatchCardProps> = ({ medicine, batch, stat
 
         <div className="flex items-center gap-2 text-xs font-bold text-slate-500 mb-6">
           <Calendar className="text-slate-300" size={14} /> Expiry: {new Date(batch.expiryDate).toLocaleDateString()}
+          {status === 'expired' && <span className="text-red-600 font-black uppercase text-[10px] tracking-widest">· Do not sell</span>}
         </div>
+        {discountNote && status === 'expiring' && (
+          <p className="mb-4 px-4 py-2.5 bg-emerald-50 text-emerald-700 rounded-2xl text-xs font-black">{discountNote.reason} · now ₹{medicine.price.toLocaleString('en-IN')}</p>
+        )}
 
         <div className="flex gap-2">
           {status === 'expired' ? (
-            <button className="flex-1 py-3 bg-red-600 text-white font-bold rounded-2xl flex items-center justify-center gap-2 hover:bg-red-700 transition-all shadow-lg shadow-red-600/20">
-              <Trash2 size={16} /> Dispose Batch
-            </button>
+            <>
+              <button onClick={onDispose} className="flex-1 py-3 bg-red-600 text-white font-bold rounded-2xl flex items-center justify-center gap-2 hover:bg-red-700 transition-all shadow-lg shadow-red-600/20">
+                <Trash2 size={16} /> Dispose Batch
+              </button>
+              <button onClick={onReturn} className="flex-1 py-3 bg-white border border-slate-200 text-slate-600 font-bold rounded-2xl hover:bg-slate-50 transition-all flex items-center justify-center gap-2">
+                <ArrowRightLeft size={16} /> Return
+              </button>
+            </>
           ) : (
             <>
-              <button className="flex-1 py-3 bg-amber-600 text-white font-bold rounded-2xl flex items-center justify-center gap-2 hover:bg-amber-700 transition-all shadow-lg shadow-amber-600/20">
+              <button onClick={onDiscount} className="flex-1 py-3 bg-amber-600 text-white font-bold rounded-2xl flex items-center justify-center gap-2 hover:bg-amber-700 transition-all shadow-lg shadow-amber-600/20">
                 Discount
               </button>
               <button 

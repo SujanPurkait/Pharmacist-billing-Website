@@ -47,6 +47,7 @@ const Inventory: React.FC<InventoryProps> = ({ medicines, onAdd, onUpdate, onDel
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set());
   const [viewMode, setViewMode] = useState<'List' | 'Grid'>('List');
   const [scannedBarcode, setScannedBarcode] = useState('');
+  const [auditMed, setAuditMed] = useState<Medicine | null>(null);
 
   const filteredMedicines = medicines.filter(med => 
     med.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -61,7 +62,30 @@ const Inventory: React.FC<InventoryProps> = ({ medicines, onAdd, onUpdate, onDel
     setExpandedRows(next);
   };
 
+  const todayStart = new Date(); todayStart.setHours(0, 0, 0, 0);
+  const isExpired = (batch: Batch) => new Date(batch.expiryDate) < todayStart;
   const calculateTotalStock = (med: Medicine) => med.batches.reduce((sum, b) => sum + b.stock, 0);
+  const sellableStock = (med: Medicine) => med.batches.filter(b => !isExpired(b)).reduce((sum, b) => sum + b.stock, 0);
+  const expiredStock = (med: Medicine) => med.batches.filter(b => isExpired(b)).reduce((sum, b) => sum + b.stock, 0);
+
+  const escapeHtml = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+  const generateLabel = (med: Medicine) => {
+    const w = window.open('', '_blank', 'width=480,height=640');
+    if (!w) { alert('Please allow pop-ups to print the label.'); return; }
+    const batches = med.batches.length > 0 ? med.batches : [null];
+    const labels = batches.map(batch => `
+      <div class="label">
+        <h1>${escapeHtml(med.name)}</h1>
+        <p>${escapeHtml(med.genericName || '')}${med.brand ? ' · ' + escapeHtml(med.brand) : ''}</p>
+        <p class="price">MRP ₹${med.price.toLocaleString('en-IN')}</p>
+        ${batch ? `<p>Batch: ${escapeHtml(batch.batchNumber)}<br/>Expiry: ${escapeHtml(new Date(batch.expiryDate).toLocaleDateString('en-IN'))}${isExpired(batch) ? ' <b style="color:#dc2626">EXPIRED — NOT FOR SALE</b>' : ''}</p>` : ''}
+        ${med.barcode ? `<p class="barcode">||||| ${escapeHtml(med.barcode)} |||||</p><p>${escapeHtml(med.barcode)}</p>` : ''}
+        ${med.hsnCode ? `<p>HSN: ${escapeHtml(med.hsnCode)}${med.gstRate != null ? ' · GST ' + med.gstRate + '%' : ''}</p>` : ''}
+      </div>`).join('');
+    w.document.write(`<html><head><title>Label - ${escapeHtml(med.name)}</title><style>body{font-family:sans-serif}.label{border:2px solid #111;border-radius:12px;padding:16px;margin:12px;width:300px}h1{font-size:20px;margin:0 0 4px}p{margin:4px 0;font-size:13px}.price{font-size:18px;font-weight:900}.barcode{letter-spacing:2px;font-size:18px}</style></head><body>${labels}<script>window.print()<\/script></body></html>`);
+    w.document.close();
+  };
 
   const openAddModal = () => {
     setEditingMed(null);
@@ -83,7 +107,17 @@ const Inventory: React.FC<InventoryProps> = ({ medicines, onAdd, onUpdate, onDel
   const handleStockAdjustment = (med: Medicine, batchId: string, delta: number) => {
     const updatedBatches = med.batches.map(b => {
       if (b.id === batchId) {
-        return { ...b, stock: Math.max(0, b.stock + delta) };
+        const newTotal = Math.max(0, b.stock + delta);
+        const actualDelta = newTotal - b.stock;
+        if (actualDelta === 0) return b;
+        return {
+          ...b,
+          stock: newTotal,
+          adjustmentHistory: [
+            ...(b.adjustmentHistory || []),
+            { id: `adj-${Date.now()}`, date: new Date().toISOString(), delta: actualDelta, newTotal, reason: 'Manual stock adjustment', user: 'Inventory' },
+          ],
+        };
       }
       return b;
     });
@@ -103,7 +137,9 @@ const Inventory: React.FC<InventoryProps> = ({ medicines, onAdd, onUpdate, onDel
       adjustmentHistory: []
     };
 
+    const gstRaw = formData.get('gstRate') as string;
     const newMed: Medicine = {
+      ...(editingMed || {}),
       id: editingMed?.id || Date.now().toString(),
       name: formData.get('name') as string,
       genericName: formData.get('genericName') as string,
@@ -115,6 +151,8 @@ const Inventory: React.FC<InventoryProps> = ({ medicines, onAdd, onUpdate, onDel
       minThreshold: parseInt(formData.get('minThreshold') as string),
       barcode: scannedBarcode || formData.get('barcode') as string || undefined,
       ingredients: formData.get('ingredients') as string || undefined,
+      gstRate: gstRaw === '' || gstRaw == null ? undefined : parseFloat(gstRaw),
+      hsnCode: (formData.get('hsnCode') as string || '').trim() || undefined,
       batches: editingMed?.batches || [initialBatch]
     };
 
@@ -174,7 +212,36 @@ const Inventory: React.FC<InventoryProps> = ({ medicines, onAdd, onUpdate, onDel
         </button>
       </div>
 
-      <div className="bg-white rounded-[48px] border border-slate-50 overflow-hidden shadow-2xl shadow-emerald-900/5">
+      {viewMode === 'Grid' ? (
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-6">
+          {filteredMedicines.length === 0 && <p className="col-span-full text-center py-16 font-bold text-slate-400">No items found.</p>}
+          {filteredMedicines.map(med => (
+            <div key={med.id} className="bg-white rounded-[36px] border border-slate-100 shadow-sm p-7 space-y-3">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="font-black text-slate-900 text-lg tracking-tight">{med.name}</p>
+                  <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">{med.genericName}</p>
+                </div>
+                <span className="font-black text-emerald-600 text-xl">₹{med.price.toLocaleString('en-IN')}</span>
+              </div>
+              <p className="text-xs font-bold text-slate-500">{med.brand} · {med.manufacturer}</p>
+              <div className="flex flex-wrap gap-2">
+                <span className={`px-3 py-1 rounded-full text-[10px] font-black uppercase ${sellableStock(med) <= med.minThreshold ? 'bg-rose-50 text-rose-600' : 'bg-emerald-50 text-emerald-600'}`}>Sellable: {sellableStock(med)}</span>
+                {expiredStock(med) > 0 && <span className="px-3 py-1 rounded-full text-[10px] font-black uppercase bg-red-600 text-white">Expired: {expiredStock(med)} — not sellable</span>}
+                {med.gstRate != null && <span className="px-3 py-1 rounded-full text-[10px] font-black uppercase bg-slate-100 text-slate-500">GST {med.gstRate}%</span>}
+                {med.hsnCode && <span className="px-3 py-1 rounded-full text-[10px] font-black uppercase bg-slate-100 text-slate-500">HSN {med.hsnCode}</span>}
+              </div>
+              <div className="flex gap-2 pt-2 flex-wrap">
+                <button onClick={() => generateLabel(med)} className="px-4 py-2.5 bg-white text-emerald-600 font-black rounded-2xl border border-emerald-100 text-[10px] uppercase tracking-widest">Generate Label</button>
+                <button onClick={() => setAuditMed(med)} className="px-4 py-2.5 bg-slate-900 text-white font-black rounded-2xl text-[10px] uppercase tracking-widest">Audit History</button>
+                <button onClick={() => openEditModal(med)} className="p-2.5 text-slate-400 hover:text-emerald-600 rounded-2xl"><Edit2 size={16} /></button>
+                <button onClick={() => onDelete(med.id)} className="p-2.5 text-slate-400 hover:text-rose-500 rounded-2xl"><Trash2 size={16} /></button>
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : (
+      <div className="bg-white rounded-[48px] border border-slate-50 overflow-x-auto shadow-2xl shadow-emerald-900/5">
          <table className="w-full text-left">
             <thead>
                <tr className="bg-slate-50 border-b border-slate-100">
@@ -201,6 +268,9 @@ const Inventory: React.FC<InventoryProps> = ({ medicines, onAdd, onUpdate, onDel
                                     <span className="px-2 py-0.5 bg-emerald-50 text-[8px] font-black text-emerald-600 rounded uppercase tracking-tighter border border-emerald-100">{med.department}</span>
                                     <span className="px-2 py-0.5 bg-slate-100 text-[8px] font-black text-slate-500 rounded uppercase tracking-tighter border border-slate-200">{med.category}</span>
                                     {med.barcode && <span className="px-2 py-0.5 bg-amber-50 text-[8px] font-black text-amber-600 rounded uppercase tracking-tighter border border-amber-100 flex items-center gap-1"><BarcodeIcon size={8} /> {med.barcode}</span>}
+                                    {med.gstRate != null && <span className="px-2 py-0.5 bg-slate-100 text-[8px] font-black text-slate-500 rounded uppercase tracking-tighter border border-slate-200">GST {med.gstRate}%</span>}
+                                    {med.hsnCode && <span className="px-2 py-0.5 bg-slate-100 text-[8px] font-black text-slate-500 rounded uppercase tracking-tighter border border-slate-200">HSN {med.hsnCode}</span>}
+                                    {expiredStock(med) > 0 && <span className="px-2 py-0.5 bg-red-600 text-[8px] font-black text-white rounded uppercase tracking-tighter">Expired stock: {expiredStock(med)}</span>}
                                  </div>
                               </div>
                            </div>
@@ -215,10 +285,13 @@ const Inventory: React.FC<InventoryProps> = ({ medicines, onAdd, onUpdate, onDel
                            </div>
                         </td>
                         <td className="px-10 py-8 text-center">
-                           <div className={`inline-flex flex-col px-5 py-2 rounded-2xl ${calculateTotalStock(med) <= med.minThreshold ? 'bg-rose-50 text-rose-600 border border-rose-100' : 'bg-emerald-50 text-emerald-600 border border-emerald-100'}`}>
-                              <span className="text-xl font-black">{calculateTotalStock(med)}</span>
-                              <span className="text-[9px] font-black uppercase tracking-widest leading-none">In Stock</span>
+                           <div className={`inline-flex flex-col px-5 py-2 rounded-2xl ${sellableStock(med) <= med.minThreshold ? 'bg-rose-50 text-rose-600 border border-rose-100' : 'bg-emerald-50 text-emerald-600 border border-emerald-100'}`}>
+                              <span className="text-xl font-black">{sellableStock(med)}</span>
+                              <span className="text-[9px] font-black uppercase tracking-widest leading-none">Sellable Stock</span>
                            </div>
+                           {expiredStock(med) > 0 && (
+                              <p className="mt-2"><span className="px-3 py-1 bg-red-600 text-white rounded-full text-[9px] font-black uppercase tracking-widest">Expired: {expiredStock(med)} — not sellable</span></p>
+                           )}
                         </td>
                         <td className="px-10 py-8 text-right font-black text-emerald-600 text-xl tracking-tighter">
                            ₹{med.price.toLocaleString('en-IN')}
@@ -246,14 +319,16 @@ const Inventory: React.FC<InventoryProps> = ({ medicines, onAdd, onUpdate, onDel
                                     </div>
                                     <div className="space-y-4 max-h-[300px] overflow-y-auto pr-2 custom-scrollbar">
                                        {med.batches.map(batch => (
-                                          <div key={batch.id} className="flex items-center justify-between p-5 bg-slate-50 rounded-[28px] border border-slate-100 group/batch">
+                                          <div key={batch.id} className={`flex items-center justify-between p-5 rounded-[28px] border group/batch ${isExpired(batch) ? 'bg-red-50 border-red-200' : 'bg-slate-50 border-slate-100'}`}>
                                              <div className="flex items-center gap-4">
                                                 <div className="bg-white p-3 rounded-2xl border border-slate-100 text-slate-300 group-hover/batch:text-emerald-600 transition-colors">
                                                    <Box size={20} />
                                                 </div>
                                                 <div>
-                                                   <p className="text-xs font-black text-slate-800 tracking-tight">Batch {batch.batchNumber}</p>
-                                                   <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-0.5">Exp: {new Date(batch.expiryDate).toLocaleDateString()}</p>
+                                                   <p className="text-xs font-black text-slate-800 tracking-tight flex items-center gap-2 flex-wrap">Batch {batch.batchNumber}
+                                                      {isExpired(batch) && <span className="px-2 py-0.5 bg-red-600 text-white rounded-full text-[8px] font-black uppercase tracking-widest">Expired</span>}
+                                                   </p>
+                                                   <p className={`text-[10px] font-bold uppercase tracking-widest mt-0.5 ${isExpired(batch) ? 'text-red-600' : 'text-slate-400'}`}>Exp: {new Date(batch.expiryDate).toLocaleDateString()}{isExpired(batch) ? ' — not sellable' : ''}</p>
                                                 </div>
                                              </div>
                                              <div className="flex items-center gap-6">
@@ -272,8 +347,8 @@ const Inventory: React.FC<InventoryProps> = ({ medicines, onAdd, onUpdate, onDel
                                                       <PlusCircle size={18} />
                                                    </button>
                                                 </div>
-                                                <div className="text-right min-w-[60px]">
-                                                   <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest">Available</p>
+                                                <div className="text-right min-w-[80px]">
+                                                   <p className={`text-[9px] font-black uppercase tracking-widest ${isExpired(batch) ? 'text-red-600' : 'text-slate-400'}`}>{isExpired(batch) ? 'Not Sellable' : 'Available'}</p>
                                                 </div>
                                              </div>
                                           </div>
@@ -291,10 +366,10 @@ const Inventory: React.FC<InventoryProps> = ({ medicines, onAdd, onUpdate, onDel
                                           {med.ingredients || 'Composition not updated in master record.'}
                                        </p>
                                        <div className="mt-8 flex gap-3">
-                                          <button className="px-6 py-3 bg-white text-emerald-600 font-black rounded-2xl border border-emerald-100 text-[10px] uppercase tracking-widest shadow-sm hover:shadow-emerald-600/10 transition-all">
+                                          <button onClick={() => generateLabel(med)} className="px-6 py-3 bg-white text-emerald-600 font-black rounded-2xl border border-emerald-100 text-[10px] uppercase tracking-widest shadow-sm hover:shadow-emerald-600/10 transition-all">
                                              Generate Label
                                           </button>
-                                          <button className="px-6 py-3 bg-slate-900 text-white font-black rounded-2xl text-[10px] uppercase tracking-widest shadow-sm hover:bg-black transition-all">
+                                          <button onClick={() => setAuditMed(med)} className="px-6 py-3 bg-slate-900 text-white font-black rounded-2xl text-[10px] uppercase tracking-widest shadow-sm hover:bg-black transition-all">
                                              Audit History
                                           </button>
                                        </div>
@@ -309,11 +384,12 @@ const Inventory: React.FC<InventoryProps> = ({ medicines, onAdd, onUpdate, onDel
             </tbody>
          </table>
       </div>
+      )}
 
       {/* Main Item Master Modal */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-md overflow-y-auto">
-           <div className="bg-white rounded-[48px] w-full max-w-5xl p-12 shadow-2xl animate-in zoom-in duration-300">
+           <div className="bg-white rounded-[48px] w-full max-w-5xl max-h-[90vh] overflow-y-auto p-6 md:p-12 shadow-2xl animate-in zoom-in duration-300">
               <div className="flex justify-between items-center mb-10">
                  <h2 className="text-3xl font-black text-slate-900 tracking-tighter">{editingMed ? 'Edit Item Master' : 'Inventory Registration Master'}</h2>
                  <button onClick={() => setIsModalOpen(false)} className="text-slate-400 hover:text-slate-600"><X size={32} /></button>
@@ -377,6 +453,14 @@ const Inventory: React.FC<InventoryProps> = ({ medicines, onAdd, onUpdate, onDel
                        <label className="text-[10px] font-black uppercase text-slate-400 px-4 tracking-[0.2em]">Min Stock Threshold</label>
                        <input required type="number" name="minThreshold" defaultValue={editingMed?.minThreshold} className="w-full p-5 bg-slate-50 border-none rounded-[28px] focus:ring-2 focus:ring-emerald-500 outline-none text-black font-black" />
                     </div>
+                    <div className="space-y-2">
+                       <label className="text-[10px] font-black uppercase text-slate-400 px-4 tracking-[0.2em]">GST %</label>
+                       <input type="number" step="0.01" min="0" max="100" name="gstRate" defaultValue={editingMed?.gstRate ?? ''} placeholder="e.g. 12" className="w-full p-5 bg-slate-50 border-none rounded-[28px] focus:ring-2 focus:ring-emerald-500 outline-none text-black font-black" />
+                    </div>
+                    <div className="space-y-2">
+                       <label className="text-[10px] font-black uppercase text-slate-400 px-4 tracking-[0.2em]">HSN Code</label>
+                       <input name="hsnCode" defaultValue={editingMed?.hsnCode ?? ''} placeholder="e.g. 3004" className="w-full p-5 bg-slate-50 border-none rounded-[28px] focus:ring-2 focus:ring-emerald-500 outline-none text-black font-black" />
+                    </div>
                     <div className="lg:col-span-3 space-y-2">
                        <label className="text-[10px] font-black uppercase text-slate-400 px-4 tracking-[0.2em]">Active Ingredients / Composition</label>
                        <textarea name="ingredients" defaultValue={editingMed?.ingredients} className="w-full p-5 bg-slate-50 border-none rounded-[28px] focus:ring-2 focus:ring-emerald-500 outline-none text-black font-bold h-24 resize-none" />
@@ -422,7 +506,7 @@ const Inventory: React.FC<InventoryProps> = ({ medicines, onAdd, onUpdate, onDel
       {/* Add New Batch Modal */}
       {isBatchModalOpen && selectedMedForBatch && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-md">
-           <div className="bg-white rounded-[48px] w-full max-w-2xl p-12 shadow-2xl animate-in zoom-in duration-300">
+           <div className="bg-white rounded-[48px] w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 md:p-12 shadow-2xl animate-in zoom-in duration-300">
               <div className="flex justify-between items-center mb-8">
                  <div>
                     <h2 className="text-2xl font-black text-slate-900 tracking-tighter">Register New Batch</h2>
@@ -454,6 +538,31 @@ const Inventory: React.FC<InventoryProps> = ({ medicines, onAdd, onUpdate, onDel
                     <button type="submit" className="flex-1 py-4 bg-emerald-600 text-white font-black rounded-2xl uppercase tracking-widest text-[10px] shadow-xl shadow-emerald-600/20">Add Batch</button>
                  </div>
               </form>
+           </div>
+        </div>
+      )}
+
+      {auditMed && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-md">
+           <div className="bg-white rounded-[40px] w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 md:p-10 shadow-2xl animate-in zoom-in duration-300">
+              <div className="flex justify-between items-start mb-6">
+                 <div>
+                    <h2 className="text-2xl font-black text-slate-900 tracking-tighter flex items-center gap-2"><History size={22} /> Audit History</h2>
+                    <p className="text-xs font-bold text-slate-400 uppercase tracking-widest mt-1">{auditMed.name} · Sellable {sellableStock(auditMed)}{expiredStock(auditMed) > 0 ? ` · Expired ${expiredStock(auditMed)}` : ''}</p>
+                 </div>
+                 <button onClick={() => setAuditMed(null)} className="text-slate-400 hover:text-slate-600"><X size={26} /></button>
+              </div>
+              {(() => {
+                 const entries = auditMed.batches.flatMap(b => (b.adjustmentHistory || []).map(a => ({ ...a, batchNumber: b.batchNumber })))
+                    .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+                 return entries.length === 0
+                    ? <p className="py-12 text-center font-bold text-slate-400">No adjustments recorded for this item.</p>
+                    : <ul className="space-y-3">{entries.map(a => (
+                        <li key={a.id} className="flex flex-wrap justify-between gap-2 bg-slate-50 rounded-2xl px-5 py-4 text-sm font-bold text-slate-600">
+                           <span><b className="text-slate-900">Batch {a.batchNumber}</b> · {new Date(a.date).toLocaleString('en-IN')}{a.reason ? ` · ${a.reason}` : ''} · by {a.user}</span>
+                           <span className={a.delta >= 0 ? 'text-emerald-600' : 'text-rose-600'}>{a.delta > 0 ? '+' : ''}{a.delta} → {a.newTotal}</span>
+                        </li>))}</ul>;
+              })()}
            </div>
         </div>
       )}

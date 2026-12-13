@@ -36,6 +36,7 @@ const Customers: React.FC<CustomersProps> = ({ customers, onAdd, onUpdate, onDel
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
+  const [historyCustomer, setHistoryCustomer] = useState<Customer | null>(null);
 
   const filteredCustomers = customers.filter(c => {
     const matchesSearch = 
@@ -204,7 +205,7 @@ const Customers: React.FC<CustomersProps> = ({ customers, onAdd, onUpdate, onDel
             </div>
             
             <div className="mt-8">
-               <button className="w-full py-3 bg-slate-50 text-slate-400 group-hover:bg-slate-900 group-hover:text-white rounded-2xl text-[10px] font-black uppercase tracking-widest transition-all flex items-center justify-center gap-2">
+               <button onClick={() => setHistoryCustomer(customer)} className="w-full py-3 bg-slate-50 text-slate-400 group-hover:bg-slate-900 group-hover:text-white rounded-2xl text-[10px] font-black uppercase tracking-widest transition-all flex items-center justify-center gap-2">
                  Visit History <History size={14} />
                </button>
             </div>
@@ -221,7 +222,7 @@ const Customers: React.FC<CustomersProps> = ({ customers, onAdd, onUpdate, onDel
       {/* Register/Edit Patient Modal */}
       {isModalOpen && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-md">
-           <div className="bg-white rounded-[48px] w-full max-w-xl p-12 shadow-2xl animate-in zoom-in duration-300 relative overflow-hidden">
+           <div className="bg-white rounded-[48px] w-full max-w-xl max-h-[90vh] overflow-y-auto p-6 md:p-12 shadow-2xl animate-in zoom-in duration-300 relative">
               <div className="absolute top-0 left-0 w-full h-2 bg-emerald-500" />
               <div className="flex justify-between items-center mb-10">
                  <h2 className="text-3xl font-black text-slate-900 tracking-tighter">
@@ -304,10 +305,32 @@ const Customers: React.FC<CustomersProps> = ({ customers, onAdd, onUpdate, onDel
         </div>
       )}
 
+      {historyCustomer && (
+        <div className="fixed inset-0 z-[105] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-md">
+          <div className="bg-white rounded-[40px] w-full max-w-lg max-h-[90vh] overflow-y-auto p-6 md:p-10 shadow-2xl animate-in zoom-in duration-300">
+            <div className="flex justify-between items-start mb-6">
+              <div>
+                <h2 className="text-2xl font-black text-slate-900 tracking-tighter flex items-center gap-2"><History size={22} /> Patient History</h2>
+                <p className="text-xs font-bold text-slate-400 uppercase tracking-widest mt-1">{historyCustomer.name}</p>
+              </div>
+              <button onClick={() => setHistoryCustomer(null)} className="text-slate-400 hover:text-slate-600"><X size={26} /></button>
+            </div>
+            <div className="space-y-3 text-sm font-bold text-slate-600">
+              <p className="flex justify-between bg-slate-50 rounded-2xl px-5 py-4"><span>Registered on</span><span className="text-slate-900">{new Date(historyCustomer.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</span></p>
+              <p className="flex justify-between bg-slate-50 rounded-2xl px-5 py-4"><span>Care type</span><span className="text-slate-900">{historyCustomer.isChronic ? 'Chronic Care (refill tracking)' : 'General Care'}</span></p>
+              <p className="flex justify-between bg-slate-50 rounded-2xl px-5 py-4"><span>Mobile</span><span className="text-slate-900">+91 {historyCustomer.phone}</span></p>
+              {historyCustomer.abhaId && <p className="flex justify-between bg-blue-50 rounded-2xl px-5 py-4"><span>ABHA ID</span><span className="text-blue-900">{historyCustomer.abhaId}</span></p>}
+            </div>
+            <p className="mt-6 text-xs font-bold text-slate-400 leading-relaxed">Visit and billing history is not available in this view — no visits are recorded against this patient profile here. Past bills can be searched by name or phone in Reports → Bill History.</p>
+            <button onClick={() => setHistoryCustomer(null)} className="mt-6 w-full py-4 bg-slate-900 text-white font-black rounded-2xl uppercase tracking-widest text-[10px]">Close</button>
+          </div>
+        </div>
+      )}
+
       {/* Delete Confirmation Modal */}
       {deleteConfirmId && (
         <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-md">
-          <div className="bg-white rounded-[48px] w-full max-md p-10 text-center shadow-2xl animate-in zoom-in duration-300">
+          <div className="bg-white rounded-[48px] w-full max-w-md max-h-[90vh] overflow-y-auto p-6 md:p-10 text-center shadow-2xl animate-in zoom-in duration-300">
             <div className="mx-auto w-20 h-20 bg-rose-50 rounded-full flex items-center justify-center text-rose-500 mb-6 border border-rose-100">
               <AlertTriangle size={40} />
             </div>

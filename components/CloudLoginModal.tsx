@@ -23,7 +23,7 @@ const CloudLoginModal: React.FC<Props> = ({ userEmail, syncStatus, onClose }) =>
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-      <div className="bg-white rounded-3xl max-w-md w-full p-8 shadow-2xl max-h-[92vh] overflow-y-auto">
+      <div className="bg-white rounded-3xl max-w-md w-full p-8 shadow-2xl max-h-[90vh] overflow-y-auto">
         <div className="flex items-center justify-between mb-2">
           <h2 className="text-xl font-black flex items-center gap-2"><Cloud className="text-emerald-600" /> Cloud Sync</h2>
           <button onClick={onClose} className="p-2 text-slate-400 hover:text-slate-900"><X size={20} /></button>
@@ -66,23 +66,23 @@ const CloudLoginModal: React.FC<Props> = ({ userEmail, syncStatus, onClose }) =>
               {!otpSent
                 ? <button disabled={busy || !email.includes('@')} className={mainBtn} onClick={() => run(async () => {
                     await sendEmailOtp(email.trim()); setOtpSent(true);
-                    return 'OTP পাঠানো হয়েছে — email inbox দেখুন। Code এলে নিচে বসান; link এলে link-এ click করলেও login হবে।';
+                    return 'OTP sent — please check your email inbox. Enter the code below; if you receive a link instead, clicking the link will also log you in.';
                   })}>{busy ? 'Sending…' : 'Send Email OTP'}</button>
                 : <>
                     <input inputMode="numeric" value={otp} onChange={e => setOtp(e.target.value.replace(/\D/g, '').slice(0, 8))} placeholder="Enter OTP code" className={inp + ' text-center tracking-[0.4em] text-lg'} />
                     <button disabled={busy || otp.length < 6} className={mainBtn} onClick={() => run(async () => {
                       await verifyEmailOtp(email.trim(), otp); return 'Login successful. Syncing your data…';
                     })}>{busy ? 'Verifying…' : 'Verify OTP & Login'}</button>
-                    <button className="w-full text-xs font-bold text-slate-500" onClick={() => run(async () => { await sendEmailOtp(email.trim()); return 'OTP আবার পাঠানো হয়েছে।'; })}>Resend OTP</button>
+                    <button className="w-full text-xs font-bold text-slate-500" onClick={() => run(async () => { await sendEmailOtp(email.trim()); return 'OTP sent again. Please check your email inbox.'; })}>Resend OTP</button>
                   </>}
-              <p className="text-[11px] text-slate-400 font-bold">Password ছাড়াই email-এ আসা code/link দিয়ে login হবে। নতুন email হলে account নিজে তৈরি হয়ে যাবে।</p>
+              <p className="text-[11px] text-slate-400 font-bold">Log in with the code or link sent to your email — no password needed. A new email address will create an account automatically.</p>
             </>}
 
             {tab === 'phoneOtp' && <>
               <input type="tel" value={phone} onChange={e => setPhone(e.target.value)} placeholder="Mobile number (10 digit)" className={inp} />
               {!otpSent
                 ? <button disabled={busy || phone.replace(/\D/g, '').length < 10} className={mainBtn} onClick={() => run(async () => {
-                    await sendPhoneOtp(fullPhone()); setOtpSent(true); return 'SMS OTP পাঠানো হয়েছে।';
+                    await sendPhoneOtp(fullPhone()); setOtpSent(true); return 'SMS OTP sent. Please check your phone.';
                   })}>{busy ? 'Sending…' : 'Send SMS OTP'}</button>
                 : <>
                     <input inputMode="numeric" value={otp} onChange={e => setOtp(e.target.value.replace(/\D/g, '').slice(0, 8))} placeholder="Enter SMS OTP" className={inp + ' text-center tracking-[0.4em] text-lg'} />
@@ -90,7 +90,7 @@ const CloudLoginModal: React.FC<Props> = ({ userEmail, syncStatus, onClose }) =>
                       await verifyPhoneOtp(fullPhone(), otp); return 'Login successful. Syncing your data…';
                     })}>{busy ? 'Verifying…' : 'Verify OTP & Login'}</button>
                   </>}
-              <p className="text-[11px] text-amber-600 font-bold bg-amber-50 rounded-2xl px-4 py-3">⚠ Phone SMS OTP চালু করতে Supabase-এ paid SMS provider (Twilio / Textlocal ইত্যাদি) যোগ করতে হয়। Provider যোগ না হলে SMS যাবে না — ততদিন Email OTP বা Password ব্যবহার করুন।</p>
+              <p className="text-[11px] text-amber-600 font-bold bg-amber-50 rounded-2xl px-4 py-3">⚠ Phone SMS OTP needs a paid SMS provider (such as Twilio or Textlocal) connected in Supabase. Until a provider is connected, SMS will not be delivered — please use Email OTP or Password instead.</p>
             </>}
           </div>
         )}

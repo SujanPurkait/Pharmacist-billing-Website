@@ -33,7 +33,11 @@ const Reports: React.FC<Props> = ({ medicines, invoices, customers, expenses, sh
   const batches = useMemo(() => medicines.flatMap(m => m.batches.map(b => ({ med: m, b, days: daysTo(b.expiryDate), stock: b.stock })))
     .filter(x => x.stock > 0).sort((a, b) => a.days - b.days), [medicines]);
   const expiry = batches.filter(x => x.days <= 90);
-  const low = medicines.map(m => ({ m, stock: m.batches.reduce((a, b) => a + b.stock, 0) }))
+  const low = medicines.map(m => ({
+      m,
+      stock: m.batches.filter(b => daysTo(b.expiryDate) >= 0).reduce((a, b) => a + b.stock, 0),
+      expired: m.batches.filter(b => daysTo(b.expiryDate) < 0).reduce((a, b) => a + b.stock, 0),
+    }))
     .filter(x => x.stock <= x.m.minThreshold).sort((a, b) => a.stock - b.stock);
   const dayInvoices = invoices.filter(i => i.date.slice(0, 10) === date);
   const daySales = dayInvoices.reduce((a, i) => a + i.totalAmount, 0);
@@ -94,10 +98,10 @@ const Reports: React.FC<Props> = ({ medicines, invoices, customers, expenses, sh
         <section className={card}>
           <h3 className={h}><Package className="text-amber-500" /> Low Stock — Reorder List</h3>
           {low.length === 0 ? <p className="text-sm text-slate-400 font-bold">All stock above minimum level.</p> : <>
-            <ul className="space-y-2 max-h-56 overflow-y-auto custom-scrollbar mb-4">{low.map(({ m, stock }) => (
-              <li key={m.id} className="flex justify-between px-4 py-3 rounded-2xl bg-amber-50 text-sm font-bold text-slate-700">
-                <span>{m.name}</span><span>Stock {stock} / Min {m.minThreshold} · Order {Math.max(m.minThreshold * 2 - stock, 10)}</span></li>))}</ul>
-            <button className={btn} onClick={() => download('reorder-list.csv', csv([['Medicine', 'Brand', 'Stock', 'Min', 'Suggested Order'], ...low.map(({ m, stock }) => [m.name, m.brand, stock, m.minThreshold, Math.max(m.minThreshold * 2 - stock, 10)])]))}><Download size={14} /> Download Reorder CSV</button></>}
+            <ul className="space-y-2 max-h-56 overflow-y-auto custom-scrollbar mb-4">{low.map(({ m, stock, expired }) => (
+              <li key={m.id} className="flex justify-between gap-3 px-4 py-3 rounded-2xl bg-amber-50 text-sm font-bold text-slate-700">
+                <span>{m.name}{expired > 0 && <span className="ml-2 px-2 py-0.5 bg-red-600 text-white rounded-full text-[9px] font-black uppercase">Expired {expired}</span>}</span><span>Sellable {stock} / Min {m.minThreshold} · Order {Math.max(m.minThreshold * 2 - stock, 10)}</span></li>))}</ul>
+            <button className={btn} onClick={() => download('reorder-list.csv', csv([['Medicine', 'Brand', 'Sellable Stock', 'Expired Stock', 'Min', 'Suggested Order'], ...low.map(({ m, stock, expired }) => [m.name, m.brand, stock, expired, m.minThreshold, Math.max(m.minThreshold * 2 - stock, 10)])]))}><Download size={14} /> Download Reorder CSV</button></>}
         </section>
         <section className={card}>
           <h3 className={h}><IndianRupee className="text-emerald-600" /> Daily Sales Summary</h3>
@@ -120,13 +124,13 @@ const Reports: React.FC<Props> = ({ medicines, invoices, customers, expenses, sh
         </section>
         <section className={card}>
           <h3 className={h}><Users className="text-rose-500" /> Customer Due / Credit Balance</h3>
-          {dues.length === 0 ? <p className="text-sm text-slate-400 font-bold">No customer due. Billing-এ payment method “Due” দিলে এখানে আসবে।</p> :
+          {dues.length === 0 ? <p className="text-sm text-slate-400 font-bold">No customer due. Bills saved with payment method "Due" in Billing will appear here.</p> :
             <ul className="space-y-3 max-h-72 overflow-y-auto custom-scrollbar">{dues.map(d => (
               <li key={d.phone} className="bg-rose-50 rounded-3xl p-4">
                 <div className="flex justify-between font-black text-slate-800"><span>{d.name} · {d.phone}</span><span className="text-rose-600">{inr(d.due)}</span></div>
                 <div className="flex gap-2 mt-3 flex-wrap">
-                  <button className={btn} onClick={() => wa(d.phone, `Namaskar ${d.name}, apnar ${shopSettings.shopName || 'TrustMeds'} dokane ${inr(d.due)} baki ache. Somoy moto diye deben, dhonnobad.`)}><MessageCircle size={14} /> WhatsApp Reminder</button>
-                  {d.bills.map(b => <button key={b.id} className={btn + ' !bg-slate-900'} onClick={() => { onMarkDuePaid(b.id); setMsg(`${d.name}-এর ${b.id} due paid হিসেবে mark হলো।`); }}>Mark Paid {inr(dueOf(b))}</button>)}
+                  <button className={btn} onClick={() => wa(d.phone, `Hello ${d.name}, you have a pending balance of ${inr(d.due)} at ${shopSettings.shopName || 'TrustMeds'}. Please clear it at your convenience. Thank you.`)}><MessageCircle size={14} /> WhatsApp Reminder</button>
+                  {d.bills.map(b => <button key={b.id} className={btn + ' !bg-slate-900'} onClick={() => { onMarkDuePaid(b.id); setMsg(`Due for ${d.name} (${b.id}) marked as paid.`); }}>Mark Paid {inr(dueOf(b))}</button>)}
                 </div></li>))}</ul>}
         </section>
         <section className={card}>
@@ -149,11 +153,11 @@ const Reports: React.FC<Props> = ({ medicines, invoices, customers, expenses, sh
 
       <section className={card}>
         <h3 className={h}><Search className="text-emerald-600" /> Batch / Expiry-wise Stock (fast search)</h3>
-        <input placeholder="Medicine / generic / batch number লিখুন…" value={q} onChange={e => setQ(e.target.value)} className={inp + ' mb-4'} />
+        <input placeholder="Type medicine / generic / batch number…" value={q} onChange={e => setQ(e.target.value)} className={inp + ' mb-4'} />
         <div className="overflow-x-auto"><table className="w-full text-sm font-bold text-slate-600">
           <thead><tr className="text-left text-[10px] uppercase text-slate-400"><th className="p-2">Medicine</th><th className="p-2">Batch</th><th className="p-2">Expiry</th><th className="p-2">Stock</th><th className="p-2">Purchase ₹</th><th className="p-2">Sell ₹</th></tr></thead>
           <tbody>{batchRows.map((x, i) => <tr key={i} className="border-t border-slate-100">
-            <td className="p-2 text-slate-900">{x.med.name}</td><td className="p-2">{x.b.batchNumber}</td>
+            <td className="p-2 text-slate-900">{x.med.name}{x.days < 0 && <span className="ml-2 px-2 py-0.5 bg-red-600 text-white rounded-full text-[9px] font-black uppercase">Expired — not sellable</span>}</td><td className="p-2">{x.b.batchNumber}</td>
             <td className={`p-2 ${x.days < 0 ? 'text-rose-600' : x.days <= 90 ? 'text-amber-600' : ''}`}>{x.b.expiryDate}</td>
             <td className="p-2">{x.stock}</td><td className="p-2">{x.b.purchasePrice}</td><td className="p-2">{x.med.price}</td></tr>)}</tbody></table></div>
       </section>
@@ -173,13 +177,13 @@ const Reports: React.FC<Props> = ({ medicines, invoices, customers, expenses, sh
 
       <section className={card}>
         <h3 className={h}><AlertTriangle className="text-amber-500" /> Backup / Restore (JSON)</h3>
-        <p className="text-sm text-slate-500 font-bold mb-4">সব data (stock, customer, bill, expense, supplier, shop settings) এক file-এ download রাখুন। Restore করলে বর্তমান data বদলে যাবে — আগে backup নিন।</p>
+        <p className="text-sm text-slate-500 font-bold mb-4">Download all your data (stock, customers, bills, expenses, suppliers, shop settings) in one file. Restoring replaces the current data — take a backup first.</p>
         <div className="flex gap-3 flex-wrap">
           <button className={btn} onClick={() => download(`trustmeds-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(getBackup(), null, 2), 'application/json')}><Download size={14} /> Download Backup</button>
           <label className={btn + ' !bg-slate-900 cursor-pointer'}><Upload size={14} /> Restore Backup
             <input type="file" accept=".json,application/json" className="hidden" onChange={e => {
               const f = e.target.files?.[0]; e.target.value = ''; if (!f) return;
-              f.text().then(t => { try { const d = JSON.parse(t); if (!Array.isArray(d.medicines)) throw new Error('bad'); if (confirm('Restore করলে বর্তমান data বদলে যাবে। নিশ্চিত?')) { onRestore(d); setMsg('Backup restore হয়ে গেছে।'); } } catch { setMsg('এই file-টা ঠিক backup নয়।'); } });
+              f.text().then(t => { try { const d = JSON.parse(t); if (!Array.isArray(d.medicines)) throw new Error('bad'); if (confirm('Restoring will replace the current data. Are you sure?')) { onRestore(d); setMsg('Backup restored successfully.'); } } catch { setMsg('This file is not a valid backup.'); } });
             }} /></label>
         </div>
       </section>

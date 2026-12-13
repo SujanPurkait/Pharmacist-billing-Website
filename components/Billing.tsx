@@ -26,7 +26,6 @@ import {
   PhoneCall, 
   Globe,
   CreditCard,
-  Settings2,
   AlertCircle,
   Printer,
   CalendarDays,
@@ -54,7 +53,6 @@ const Billing: React.FC<BillingProps> = ({ medicines, onInvoiceCreated, shopSett
   const [cart, setCart] = useState<InvoiceItem[]>([]);
   const [paymentMethod, setPaymentMethod] = useState<'Cash' | 'Card' | 'UPI' | 'Due'>('UPI');
   const [paidAmount, setPaidAmount] = useState('');
-  const [merchantVpa, setMerchantVpa] = useState('trustmeds@okaxis');
   const [searchTerm, setSearchTerm] = useState('');
   const [isSuccessModalOpen, setIsSuccessModalOpen] = useState(false);
   const [showInteractionBlock, setShowInteractionBlock] = useState(false);
@@ -65,7 +63,8 @@ const Billing: React.FC<BillingProps> = ({ medicines, onInvoiceCreated, shopSett
   const [interactionAlert, setInteractionAlert] = useState<string | null>(null);
   const [isCheckingInteractions, setIsCheckingInteractions] = useState(false);
   const [isGeneratingPDF, setIsGeneratingPDF] = useState(false);
-  const [showPaymentSettings, setShowPaymentSettings] = useState(false);
+  const [discountType, setDiscountType] = useState<'percent' | 'flat'>('percent');
+  const [discountValue, setDiscountValue] = useState('');
   
   const invoiceRef = useRef<HTMLDivElement>(null);
 
@@ -99,6 +98,38 @@ const Billing: React.FC<BillingProps> = ({ medicines, onInvoiceCreated, shopSett
 
   const calculateTotalStock = (med: Medicine) => med.batches.reduce((sum, b) => sum + b.stock, 0);
 
+  // Expired stock can never be sold (same rule as stock deduction in App.tsx).
+  const todayStr = () => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
+  const isBatchExpired = (batch: Medicine['batches'][number]) => (batch.expiryDate || '').slice(0, 10) < todayStr();
+  const sellableStock = (med: Medicine) => med.batches.filter(b => !isBatchExpired(b)).reduce((sum, b) => sum + b.stock, 0);
+  const expiredStock = (med: Medicine) => med.batches.filter(b => isBatchExpired(b)).reduce((sum, b) => sum + b.stock, 0);
+
+  const upiId = shopSettings?.upiId?.trim() || '';
+  const round2 = (n: number) => Math.round(n * 100) / 100;
+  const money = (n: number) => `₹${n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+  // GST breakup per rate slab; discount is spread proportionally over items.
+  const gstBreakupFor = (items: InvoiceItem[], subtotal: number, discountAmount: number) => {
+    const slabs = new Map<number, number>();
+    items.forEach(item => {
+      const rate = item.gstRate ?? 12;
+      const taxable = subtotal > 0 ? item.total * ((subtotal - discountAmount) / subtotal) : 0;
+      slabs.set(rate, (slabs.get(rate) || 0) + (taxable * rate) / 100);
+    });
+    return [...slabs.entries()].sort((a, b) => a[0] - b[0]).map(([rate, gst]) => ({ rate, gst: round2(gst) }));
+  };
+
+  const subtotal = round2(cart.reduce((acc, item) => acc + item.total, 0));
+  const rawDiscount = Number(discountValue) || 0;
+  const discountAmount = round2(Math.min(subtotal, Math.max(0,
+    discountType === 'percent' ? (subtotal * Math.min(rawDiscount, 100)) / 100 : rawDiscount)));
+  const gstSlabs = gstBreakupFor(cart, subtotal, discountAmount);
+  const gstTotal = round2(gstSlabs.reduce((acc, slab) => acc + slab.gst, 0));
+  const grandTotal = round2(subtotal - discountAmount + gstTotal);
+
   const availableMedicines = medicines.filter(m => {
     const totalStock = calculateTotalStock(m);
     return totalStock > 0 && 
@@ -109,21 +140,26 @@ const Billing: React.FC<BillingProps> = ({ medicines, onInvoiceCreated, shopSett
 
   const addToCart = (med: Medicine) => {
     const existing = cart.find(item => item.medicineId === med.id);
-    const totalAvailable = calculateTotalStock(med);
+    const sellable = sellableStock(med);
 
-    if (totalAvailable <= 0) {
-      setScanMessage({ text: `"${med.name}" is currently out of stock!`, type: 'error' });
+    if (sellable <= 0) {
+      setScanMessage({
+        text: expiredStock(med) > 0
+          ? `"${med.name}" is expired and cannot be sold.`
+          : `"${med.name}" is currently out of stock!`,
+        type: 'error'
+      });
       return false;
     }
 
     if (existing) {
-      if (existing.quantity >= totalAvailable) {
-        setScanMessage({ text: `Maximum available stock reached for "${med.name}"`, type: 'info' });
+      if (existing.quantity >= sellable) {
+        setScanMessage({ text: `Only ${sellable} non-expired unit(s) of "${med.name}" can be sold.`, type: 'info' });
         return false;
       }
-      setCart(prevCart => prevCart.map(item => 
-        item.medicineId === med.id 
-        ? { ...item, quantity: item.quantity + 1, total: (item.quantity + 1) * item.pricePerUnit }
+      setCart(prevCart => prevCart.map(item =>
+        item.medicineId === med.id
+        ? { ...item, quantity: item.quantity + 1, total: (item.quantity + 1) * item.pricePerUnit, gstRate: med.gstRate ?? 12, hsnCode: med.hsnCode }
         : item
       ));
     } else {
@@ -133,7 +169,8 @@ const Billing: React.FC<BillingProps> = ({ medicines, onInvoiceCreated, shopSett
         quantity: 1,
         pricePerUnit: med.price,
         total: med.price,
-        gstRate: 12
+        gstRate: med.gstRate ?? 12,
+        hsnCode: med.hsnCode
       }]);
     }
     setScanMessage({ text: `Added "${med.name}" to cart`, type: 'success' });
@@ -152,8 +189,13 @@ const Billing: React.FC<BillingProps> = ({ medicines, onInvoiceCreated, shopSett
 
   const updateQuantity = (id: string, newVal: number) => {
     const med = medicines.find(m => m.id === id);
-    const totalAvailable = med ? calculateTotalStock(med) : 0;
-    const finalQty = Math.max(1, Math.min(totalAvailable, newVal));
+    const sellable = med ? sellableStock(med) : 0;
+    if (sellable <= 0) {
+      setCart(cart.filter(item => item.medicineId !== id));
+      setScanMessage({ text: `"${med?.name || 'This item'}" is expired and cannot be sold.`, type: 'error' });
+      return;
+    }
+    const finalQty = Math.max(1, Math.min(sellable, newVal));
     setCart(cart.map(item => 
       item.medicineId === id 
       ? { ...item, quantity: finalQty, total: finalQty * item.pricePerUnit }
@@ -162,18 +204,29 @@ const Billing: React.FC<BillingProps> = ({ medicines, onInvoiceCreated, shopSett
   };
 
   const finalizeTransaction = () => {
-    const totalAmount = cart.reduce((acc, item) => acc + item.total, 0);
-    const gstTotal = cart.reduce((acc, item) => acc + (item.total * (item.gstRate || 0) / 100), 0);
+    if (cart.length === 0) return;
+    const expiredItem = cart.find(item => {
+      const med = medicines.find(m => m.id === item.medicineId);
+      return !med || sellableStock(med) < item.quantity;
+    });
+    if (expiredItem) {
+      setShowInteractionBlock(false);
+      setScanMessage({ text: `"${expiredItem.name}" does not have enough non-expired stock and cannot be sold.`, type: 'error' });
+      return;
+    }
+    const totalAmount = grandTotal;
 
     const invoice: Invoice = {
       id: `INV-${Date.now()}`,
-      customerName,
-      customerPhone,
+      customerName: customerName.trim() || 'Walk-in Customer',
+      customerPhone: customerPhone.trim(),
       abhaId: abhaId.trim() || undefined,
       date: new Date().toISOString(),
-      items: [...cart],
+      items: cart.map(item => ({ ...item, gstRate: item.gstRate ?? 12, hsnCode: item.hsnCode })),
       totalAmount,
       gstTotal,
+      subtotal,
+      discountAmount,
       paymentMethod,
       paidAmount: paymentMethod === 'Due' ? Math.min(totalAmount, Number(paidAmount) || 0) : totalAmount,
       dueAmount: paymentMethod === 'Due' ? Math.max(0, totalAmount - (Number(paidAmount) || 0)) : 0,
@@ -189,6 +242,8 @@ const Billing: React.FC<BillingProps> = ({ medicines, onInvoiceCreated, shopSett
     setShowInteractionBlock(false);
     
     setCart([]);
+    setDiscountValue('');
+    setPaidAmount('');
     setCustomerName('');
     setCustomerPhone('');
     setAbhaId('');
@@ -198,8 +253,18 @@ const Billing: React.FC<BillingProps> = ({ medicines, onInvoiceCreated, shopSett
     setInteractionAlert(null);
   };
 
+  const checkoutBlockReason =
+    cart.length === 0 ? 'Add at least one item to complete billing.'
+    : customerPhone.length > 0 && customerPhone.length !== 10 ? 'Enter a valid 10-digit mobile number, or leave it blank for walk-in billing.'
+    : paymentMethod === 'Due' && paidAmount.trim() !== '' && (isNaN(Number(paidAmount)) || Number(paidAmount) < 0 || Number(paidAmount) > grandTotal)
+      ? `Enter a paid amount between ₹0 and ${money(grandTotal)} for Due, or leave it blank for full due.`
+    : '';
+
   const handleCheckout = () => {
-    if (cart.length === 0 || !customerName || customerPhone.length !== 10) return;
+    if (checkoutBlockReason) {
+      setScanMessage({ text: checkoutBlockReason, type: 'error' });
+      return;
+    }
 
     // Safety Interlock: If Gemini found a dangerous interaction, block the simple checkout
     if (interactionAlert) {
@@ -247,22 +312,38 @@ const Billing: React.FC<BillingProps> = ({ medicines, onInvoiceCreated, shopSett
 
   const shareWhatsAppPayment = () => {
     if (!lastInvoice) return;
-    const upiLink = `upi://pay?pa=${merchantVpa}&pn=TrustMeds%20Pharmacy&am=${lastInvoice.totalAmount}&cu=INR&tn=Invoice-${lastInvoice.id.split('-')[1]}`;
+    const upiLink = upiId
+      ? `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(shopSettings?.shopName || 'TrustMeds Pharmacy')}&am=${lastInvoice.totalAmount}&cu=INR&tn=Invoice-${lastInvoice.id.split('-')[1]}`
+      : '';
     const text = `*TrustMeds Digital Bill*\n\n` +
       `*Invoice:* #${lastInvoice.id.split('-')[1]}\n` +
       `*Patient:* ${lastInvoice.customerName}\n` +
-      `*Payable:* ₹${lastInvoice.totalAmount.toLocaleString('en-IN')}\n\n` +
-      `*UPI PAYMENT LINK:* \n${upiLink}\n\n` +
-      `_Thank you!_`;
+      (lastInvoice.subtotal !== undefined ? `*Subtotal:* ${money(lastInvoice.subtotal)}\n` : '') +
+      (lastInvoice.discountAmount ? `*Discount:* -${money(lastInvoice.discountAmount)}\n` : '') +
+      (lastInvoice.gstTotal ? `*GST:* ${money(lastInvoice.gstTotal)}\n` : '') +
+      `*Payable:* ${money(lastInvoice.totalAmount)}\n` +
+      (upiId ? `\n*Pay via UPI:* ${upiId}\n${upiLink}\n` : '') +
+      `\n_Thank you!_`;
     const cleanPhone = lastInvoice.customerPhone.replace(/\D/g, '');
-    const url = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(text)}`;
+    const url = cleanPhone.length === 10
+      ? `https://wa.me/91${cleanPhone}?text=${encodeURIComponent(text)}`
+      : `https://wa.me/?text=${encodeURIComponent(text)}`;
     window.open(url, '_blank');
   };
 
   const downloadTXT = (invoice: Invoice | null = lastInvoice) => {
     if (!invoice) return;
-    let content = `TRUSTMEDS OFFICIAL INVOICE\nID: ${invoice.id}\nDate: ${invoice.date}\nCustomer: ${invoice.customerName}\nTotal: ₹${invoice.totalAmount}\nItems:\n`;
-    invoice.items.forEach(i => content += `- ${i.name} (x${i.quantity}) ₹${i.total}\n`);
+    let content = `TRUSTMEDS OFFICIAL INVOICE\nID: ${invoice.id}\nDate: ${invoice.date}\nCustomer: ${invoice.customerName}\nItems:\n`;
+    invoice.items.forEach(i => content += `- ${i.name}${i.hsnCode ? ` (HSN ${i.hsnCode})` : ''} (x${i.quantity}) ₹${i.total} [GST ${i.gstRate ?? 12}%]\n`);
+    const invSubtotal = invoice.subtotal ?? invoice.items.reduce((a, i) => a + i.total, 0);
+    content += `Subtotal: ${money(invSubtotal)}\n`;
+    if (invoice.discountAmount) content += `Discount: -${money(invoice.discountAmount)}\n`;
+    gstBreakupFor(invoice.items, invSubtotal, invoice.discountAmount || 0).forEach(slab => {
+      content += `GST ${slab.rate}% (CGST ${slab.rate / 2}% ${money(round2(slab.gst / 2))} + SGST ${slab.rate / 2}% ${money(round2(slab.gst / 2))}): ${money(slab.gst)}\n`;
+    });
+    content += `Grand Total: ${money(invoice.totalAmount)}\nPayment: ${invoice.paymentMethod}\n`;
+    if (invoice.dueAmount) content += `Due: ${money(invoice.dueAmount)}\n`;
+    if (upiId) content += `Pay via UPI: ${upiId}\n`;
     const blob = new Blob([content], { type: 'text/plain' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -321,27 +402,49 @@ const Billing: React.FC<BillingProps> = ({ medicines, onInvoiceCreated, shopSett
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-h-[500px] overflow-y-auto pr-2 custom-scrollbar">
-            {availableMedicines.map(med => (
+            {availableMedicines.map(med => {
+              const sellable = sellableStock(med);
+              const expiredQty = expiredStock(med);
+              const blocked = sellable <= 0;
+              return (
               <button
                 key={med.id}
                 onClick={() => addToCart(med)}
-                className="p-6 bg-white border border-slate-100 rounded-[36px] text-left hover:border-emerald-300 hover:shadow-xl transition-all group flex items-start gap-4"
+                disabled={blocked}
+                title={blocked ? (expiredQty > 0 ? 'Expired — cannot be sold' : 'Out of stock') : undefined}
+                className={`p-6 bg-white border rounded-[36px] text-left transition-all group flex items-start gap-4 ${blocked ? 'border-rose-200 opacity-60 cursor-not-allowed' : 'border-slate-100 hover:border-emerald-300 hover:shadow-xl'}`}
               >
-                <div className="bg-slate-50 p-3 rounded-2xl group-hover:bg-emerald-600 group-hover:text-white transition-all shadow-sm">
-                  <Plus size={20} />
+                <div className={`p-3 rounded-2xl transition-all shadow-sm ${blocked ? 'bg-rose-100 text-rose-500' : 'bg-slate-50 group-hover:bg-emerald-600 group-hover:text-white'}`}>
+                  {blocked ? <AlertTriangle size={20} /> : <Plus size={20} />}
                 </div>
                 <div className="flex-1">
                   <p className="font-black text-slate-800 text-base">{med.name}</p>
                   <p className="text-[10px] font-black text-slate-400 uppercase mb-3">{med.genericName}</p>
+                  {blocked && expiredQty > 0 && (
+                    <span className="inline-block text-[10px] px-2 py-0.5 rounded-full font-black uppercase bg-rose-600 text-white mb-2">Expired — cannot be sold</span>
+                  )}
+                  {!blocked && expiredQty > 0 && (
+                    <span className="flex items-center gap-1 text-[10px] font-black uppercase text-amber-600 mb-2">
+                      <AlertTriangle size={12} /> {expiredQty} expired unit(s) not sellable — only {sellable} can be sold
+                    </span>
+                  )}
                   <div className="flex items-center justify-between">
                     <p className="font-black text-emerald-600 text-lg">₹{med.price.toLocaleString('en-IN')}</p>
-                    <span className="text-[10px] px-2 py-0.5 rounded-full font-black uppercase bg-slate-100 text-slate-400">
-                      S: {calculateTotalStock(med)}
+                    <span className="flex gap-1">
+                      <span className="text-[10px] px-2 py-0.5 rounded-full font-black uppercase bg-slate-100 text-slate-400">
+                        S: {sellable}
+                      </span>
+                      {expiredQty > 0 && (
+                        <span className="text-[10px] px-2 py-0.5 rounded-full font-black uppercase bg-rose-100 text-rose-600">
+                          Expired: {expiredQty}
+                        </span>
+                      )}
                     </span>
                   </div>
                 </div>
               </button>
-            ))}
+              );
+            })}
           </div>
         </div>
 
@@ -354,37 +457,14 @@ const Billing: React.FC<BillingProps> = ({ medicines, onInvoiceCreated, shopSett
               </h3>
               <div className="flex items-center gap-2">
                 {isCheckingInteractions && <Loader2 className="animate-spin text-emerald-400" size={18} />}
-                <button 
-                  onClick={() => setShowPaymentSettings(!showPaymentSettings)}
-                  className={`p-2 rounded-xl transition-all ${showPaymentSettings ? 'bg-slate-900 text-white' : 'text-slate-400 hover:bg-slate-100'}`}
-                >
-                  <Settings2 size={20} />
-                </button>
               </div>
             </div>
-
-            {showPaymentSettings && (
-              <div className="mb-6 p-6 bg-slate-50 rounded-3xl border border-slate-100 animate-in slide-in-from-top-4 duration-300">
-                <label className="text-[10px] font-black uppercase text-slate-400 px-2 tracking-widest mb-2 block">Store UPI VPA</label>
-                <div className="flex gap-2">
-                  <input 
-                    value={merchantVpa}
-                    onChange={(e) => setMerchantVpa(e.target.value)}
-                    className="flex-1 px-4 py-2 bg-white border border-slate-200 rounded-xl text-xs font-black text-indigo-600 outline-none focus:ring-2 focus:ring-indigo-500"
-                    placeholder="pharmacy@upi"
-                  />
-                  <div className="bg-emerald-50 text-emerald-600 p-2 rounded-xl">
-                    <CheckCircle2 size={16} />
-                  </div>
-                </div>
-              </div>
-            )}
 
             <div className="space-y-6 mb-8">
               <div className="space-y-1.5">
                 <label className="text-[10px] font-black uppercase text-slate-400 px-4 tracking-[0.2em]">Patient Record</label>
                 <input 
-                  placeholder="Full Name" 
+                  placeholder="Full Name (optional — Walk-in Customer)" 
                   className="w-full px-6 py-4 bg-slate-50 border-none rounded-2xl focus:ring-2 focus:ring-emerald-500 outline-none text-sm font-black text-black"
                   value={customerName}
                   onChange={(e) => setCustomerName(e.target.value)}
@@ -395,7 +475,7 @@ const Billing: React.FC<BillingProps> = ({ medicines, onInvoiceCreated, shopSett
                 <div className="grid grid-cols-2 gap-3">
                   <div className="relative">
                     <input 
-                      placeholder="Mobile (10 Digits)" 
+                      placeholder="Mobile (optional, 10 digits)" 
                       maxLength={10}
                       className={`w-full pl-12 pr-6 py-4 bg-slate-50 border-none rounded-2xl focus:ring-2 outline-none text-sm font-black text-black transition-all ${
                         customerPhone.length > 0 && !isPhoneValid ? 'ring-2 ring-rose-400' : 'focus:ring-emerald-500'
@@ -484,29 +564,55 @@ const Billing: React.FC<BillingProps> = ({ medicines, onInvoiceCreated, shopSett
             </div>
 
             <div className="pt-8 border-t border-slate-100 space-y-6">
+              <div className="px-2 space-y-2 text-sm font-bold text-slate-600">
+                <div className="flex justify-between"><span>Subtotal</span><span>{money(subtotal)}</span></div>
+                <div className="flex items-center justify-between gap-2">
+                  <span>Discount</span>
+                  <span className="flex items-center gap-1">
+                    <button onClick={() => setDiscountType('percent')} className={`px-2 py-1 rounded-lg text-[10px] font-black border ${discountType === 'percent' ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-slate-500 border-slate-200'}`}>%</button>
+                    <button onClick={() => setDiscountType('flat')} className={`px-2 py-1 rounded-lg text-[10px] font-black border ${discountType === 'flat' ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-slate-500 border-slate-200'}`}>₹</button>
+                    <input type="number" min="0" placeholder="0" value={discountValue} onChange={e => setDiscountValue(e.target.value)} className="w-20 px-2 py-1 bg-slate-50 border border-slate-200 rounded-lg text-xs font-black text-black outline-none focus:ring-2 focus:ring-emerald-500" />
+                    <span className="text-rose-500">-{money(discountAmount)}</span>
+                  </span>
+                </div>
+                {gstSlabs.map(slab => (
+                  <div key={slab.rate} className="flex justify-between text-xs text-slate-500">
+                    <span>GST {slab.rate}% (CGST {slab.rate / 2}% {money(round2(slab.gst / 2))} + SGST {slab.rate / 2}% {money(round2(slab.gst / 2))})</span>
+                    <span>{money(slab.gst)}</span>
+                  </div>
+                ))}
+                {gstSlabs.length > 1 && (
+                  <div className="flex justify-between"><span>Total GST</span><span>{money(gstTotal)}</span></div>
+                )}
+              </div>
               <div className="flex justify-between items-center px-2">
                 <div className="flex flex-col">
-                  <span className="text-slate-400 font-black text-[10px] uppercase tracking-[0.3em]">Total Payable</span>
+                  <span className="text-slate-400 font-black text-[10px] uppercase tracking-[0.3em]">Grand Total</span>
                   <div className="flex items-center gap-2 mt-1">
                     <div className="w-4 h-4 rounded-full bg-indigo-100 flex items-center justify-center">
                       <CreditCard size={10} className="text-indigo-600" />
                     </div>
-                    <span className="text-[10px] font-bold text-indigo-500">{merchantVpa}</span>
+                    {upiId
+                      ? <span className="text-[10px] font-bold text-indigo-500">Pay via UPI: {upiId}</span>
+                      : <span className="text-[10px] font-bold text-amber-600">Add UPI ID in Shop Settings</span>}
                   </div>
                 </div>
-                <span className="text-slate-900 text-4xl font-black tracking-tighter">₹{cart.reduce((a,b)=>a+b.total,0).toLocaleString('en-IN')}</span>
+                <span className="text-slate-900 text-4xl font-black tracking-tighter">{money(grandTotal)}</span>
               </div>
               <div className="flex gap-2 flex-wrap">
                 {(['Cash','UPI','Card','Due'] as const).map(m => (
-                  <button key={m} onClick={() => setPaymentMethod(m)} className={`px-4 py-2 rounded-full text-[10px] font-black uppercase tracking-widest border ${paymentMethod===m ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-slate-500 border-slate-200'}`}>{m === 'Due' ? 'Due / Baki' : m}</button>
+                  <button key={m} onClick={() => setPaymentMethod(m)} className={`px-4 py-2 rounded-full text-[10px] font-black uppercase tracking-widest border ${paymentMethod===m ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-slate-500 border-slate-200'}`}>{m}</button>
                 ))}
                 {paymentMethod === 'Due' && (
                   <input type="number" placeholder="Paid now ₹ (blank = full due)" value={paidAmount} onChange={e=>setPaidAmount(e.target.value)} className="flex-1 min-w-[160px] px-4 py-2 bg-rose-50 border border-rose-200 rounded-full text-xs font-black text-rose-600 outline-none" />
                 )}
               </div>
-              <button 
+              {checkoutBlockReason
+                ? <p className="text-xs font-black text-amber-600 bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3">{checkoutBlockReason}</p>
+                : !customerName.trim() && <p className="text-xs font-bold text-slate-400 px-2">Walk-in billing: no customer details needed.</p>}
+              <button
                 onClick={handleCheckout}
-                disabled={cart.length === 0 || !customerName || !isPhoneValid}
+                disabled={!!checkoutBlockReason}
                 className={`w-full py-6 font-black rounded-[32px] transition-all shadow-2xl disabled:opacity-50 ${
                   interactionAlert 
                     ? 'bg-rose-600 text-white hover:bg-rose-700 shadow-rose-600/30' 
@@ -523,7 +629,7 @@ const Billing: React.FC<BillingProps> = ({ medicines, onInvoiceCreated, shopSett
       {/* Safety Interlock Modal for Drug Interactions */}
       {showInteractionBlock && (
         <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-slate-950/90 backdrop-blur-md no-print">
-          <div className="bg-white rounded-[56px] w-full max-w-xl p-12 text-center shadow-2xl border-4 border-rose-500/20 relative overflow-hidden">
+          <div className="bg-white rounded-[56px] w-full max-w-xl p-12 text-center shadow-2xl border-4 border-rose-500/20 relative overflow-hidden max-h-[90vh] overflow-y-auto">
              <div className="absolute top-0 left-0 w-full h-2 bg-gradient-to-r from-rose-500 via-rose-300 to-rose-500" />
              <div className="mx-auto w-20 h-20 bg-rose-50 rounded-full flex items-center justify-center text-rose-500 mb-8 border border-rose-100">
                <ShieldAlert size={40} strokeWidth={2.5} />
@@ -561,7 +667,7 @@ const Billing: React.FC<BillingProps> = ({ medicines, onInvoiceCreated, shopSett
 
       {isSuccessModalOpen && lastInvoice && (
         <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-slate-900/80 backdrop-blur-xl no-print">
-          <div className="bg-white rounded-[56px] w-full max-w-2xl p-14 text-center shadow-2xl relative overflow-hidden">
+          <div className="bg-white rounded-[56px] w-full max-w-2xl p-14 text-center shadow-2xl relative overflow-hidden max-h-[90vh] overflow-y-auto">
             <div className="absolute -top-20 -left-20 w-64 h-64 bg-emerald-50 rounded-full opacity-30" />
             <div className="mx-auto w-24 h-24 bg-emerald-50 rounded-full flex items-center justify-center text-emerald-500 mb-8 border border-emerald-100 shadow-inner relative z-10">
               <CheckCircle2 size={48} strokeWidth={3} />
@@ -627,7 +733,7 @@ const Billing: React.FC<BillingProps> = ({ medicines, onInvoiceCreated, shopSett
             <div style={{ background: '#f8fafc', padding: '10mm', borderRadius: '10mm', border: '1px solid #e2e8f0' }}>
               <p style={{ fontSize: '9pt', fontWeight: 900, textTransform: 'uppercase', color: '#94a3b8', marginBottom: '5mm', letterSpacing: '2px' }}>Patient Details</p>
               <h3 style={{ fontSize: '20pt', fontWeight: 900, margin: '0 0 3mm 0', color: '#0f172a' }}>{lastInvoice?.customerName}</h3>
-              <div style={{ fontSize: '12pt', color: '#475569', fontWeight: 600 }}>+91 {lastInvoice?.customerPhone}</div>
+              {lastInvoice?.customerPhone && <div style={{ fontSize: '12pt', color: '#475569', fontWeight: 600 }}>+91 {lastInvoice.customerPhone}</div>}
               {lastInvoice?.isChronic && (
                 <div style={{ fontSize: '9pt', color: '#1e40af', background: '#eff6ff', padding: '1mm 3mm', borderRadius: '2mm', display: 'inline-block', marginTop: '3mm', fontWeight: 700 }}>
                    Chronic Care: {lastInvoice.treatmentDuration} Days Supply
@@ -644,7 +750,9 @@ const Billing: React.FC<BillingProps> = ({ medicines, onInvoiceCreated, shopSett
             <thead>
               <tr style={{ background: '#0f172a', color: '#ffffff' }}>
                 <th style={{ padding: '6mm', textAlign: 'left', borderRadius: '5mm 0 0 0' }}>Description</th>
+                <th style={{ padding: '6mm', textAlign: 'center' }}>HSN</th>
                 <th style={{ padding: '6mm', textAlign: 'center' }}>Qty</th>
+                <th style={{ padding: '6mm', textAlign: 'center' }}>GST %</th>
                 <th style={{ padding: '6mm', textAlign: 'right', borderRadius: '0 5mm 0 0' }}>Amount</th>
               </tr>
             </thead>
@@ -652,18 +760,46 @@ const Billing: React.FC<BillingProps> = ({ medicines, onInvoiceCreated, shopSett
               {lastInvoice?.items.map((item, i) => (
                 <tr key={i} style={{ borderBottom: '2px solid #f1f5f9' }}>
                   <td style={{ padding: '7mm 6mm' }}><div style={{ fontWeight: 800 }}>{item.name}</div></td>
+                  <td style={{ padding: '7mm 4mm', textAlign: 'center' }}>{item.hsnCode || '—'}</td>
                   <td style={{ padding: '7mm 4mm', textAlign: 'center' }}>{item.quantity}</td>
-                  <td style={{ padding: '7mm 6mm', textAlign: 'right', fontWeight: 900 }}>₹{item.total.toLocaleString('en-IN')}</td>
+                  <td style={{ padding: '7mm 4mm', textAlign: 'center' }}>{item.gstRate ?? 12}%</td>
+                  <td style={{ padding: '7mm 6mm', textAlign: 'right', fontWeight: 900 }}>{money(item.total)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
+          {lastInvoice && (() => {
+            const invSubtotal = lastInvoice.subtotal ?? lastInvoice.items.reduce((a, i) => a + i.total, 0);
+            const invDiscount = lastInvoice.discountAmount || 0;
+            const slabs = gstBreakupFor(lastInvoice.items, invSubtotal, invDiscount);
+            const row = { display: 'flex', justifyContent: 'space-between', fontSize: '12pt', fontWeight: 700, color: '#334155', padding: '1.5mm 0' } as React.CSSProperties;
+            return (
           <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-             <div style={{ width: '100mm', background: '#0f172a', padding: '7mm 10mm', borderRadius: '6mm', display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: '#ffffff' }}>
-                <span style={{ fontSize: '14pt', fontWeight: 900 }}>Total Payable</span>
-                <span style={{ fontSize: '28pt', fontWeight: 900 }}>₹{lastInvoice?.totalAmount.toLocaleString('en-IN')}</span>
+             <div style={{ width: '110mm' }}>
+                <div style={row}><span>Subtotal</span><span>{money(invSubtotal)}</span></div>
+                {invDiscount > 0 && <div style={row}><span>Discount</span><span>-{money(invDiscount)}</span></div>}
+                {slabs.map(slab => (
+                  <div key={slab.rate} style={row}>
+                    <span>GST {slab.rate}% (CGST {slab.rate / 2}% {money(round2(slab.gst / 2))} + SGST {slab.rate / 2}% {money(round2(slab.gst / 2))})</span>
+                    <span>{money(slab.gst)}</span>
+                  </div>
+                ))}
+                <div style={{ background: '#0f172a', padding: '7mm 10mm', borderRadius: '6mm', display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: '#ffffff', marginTop: '4mm' }}>
+                  <span style={{ fontSize: '14pt', fontWeight: 900 }}>Grand Total</span>
+                  <span style={{ fontSize: '24pt', fontWeight: 900 }}>{money(lastInvoice.totalAmount)}</span>
+                </div>
+                <div style={{ ...row, marginTop: '3mm' }}><span>Payment Method</span><span>{lastInvoice.paymentMethod}</span></div>
+                {lastInvoice.paymentMethod === 'Due' && (
+                  <>
+                    <div style={row}><span>Paid</span><span>{money(lastInvoice.paidAmount || 0)}</span></div>
+                    <div style={row}><span>Due</span><span>{money(lastInvoice.dueAmount || 0)}</span></div>
+                  </>
+                )}
+                {upiId && <div style={{ ...row, color: '#4f46e5' }}><span>Pay via UPI: {upiId}</span></div>}
              </div>
           </div>
+            );
+          })()}
           <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '18mm' }}>
             <div style={{ textAlign: 'center', width: '60mm' }}>
               {shopSettings?.signatureDataUrl && <img src={shopSettings.signatureDataUrl} alt="Signature" style={{ maxWidth: '55mm', maxHeight: '22mm', objectFit: 'contain' }} />}
