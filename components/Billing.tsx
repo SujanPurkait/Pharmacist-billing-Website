@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Medicine, Invoice, InvoiceItem } from '../types';
+import { Medicine, Invoice, InvoiceItem, ShopSettings } from '../types';
 import { 
   Plus, 
   Trash2, 
@@ -41,9 +41,10 @@ import { checkDrugInteractions } from '../services/geminiService';
 interface BillingProps {
   medicines: Medicine[];
   onInvoiceCreated: (invoice: Invoice) => void;
+  shopSettings?: ShopSettings;
 }
 
-const Billing: React.FC<BillingProps> = ({ medicines, onInvoiceCreated }) => {
+const Billing: React.FC<BillingProps> = ({ medicines, onInvoiceCreated, shopSettings }) => {
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [abhaId, setAbhaId] = useState('');
@@ -594,11 +595,11 @@ const Billing: React.FC<BillingProps> = ({ medicines, onInvoiceCreated }) => {
         <div style={{ width: '210mm', minHeight: '297mm', padding: '15mm', boxSizing: 'border-box', backgroundColor: '#ffffff', color: '#000000', fontFamily: "'Inter', sans-serif" }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '3px solid #10b981', paddingBottom: '10mm', marginBottom: '12mm' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8mm' }}>
-              <div style={{ background: '#10b981', width: '22mm', height: '22mm', borderRadius: '7mm', display: 'flex', alignItems: 'center', justifySelf: 'center', justifyContent: 'center' }}>
-                <Zap size={48} color="#ffffff" fill="#ffffff" />
-              </div>
+{shopSettings?.logoDataUrl
+                ? <img src={shopSettings.logoDataUrl} alt="Shop logo" style={{ width: '22mm', height: '22mm', objectFit: 'contain' }} />
+                : <div style={{ background: '#10b981', width: '22mm', height: '22mm', borderRadius: '7mm', display: 'flex', alignItems: 'center', justifySelf: 'center', justifyContent: 'center' }}><Zap size={48} color="#ffffff" fill="#ffffff" /></div>}
               <div>
-                <h1 style={{ fontSize: '36pt', fontWeight: 900, margin: 0, letterSpacing: '-2px', color: '#064e3b' }}>TrustMeds</h1>
+                <h1 style={{ fontSize: '36pt', fontWeight: 900, margin: 0, letterSpacing: '-2px', color: '#064e3b' }}>{shopSettings?.shopName || 'TrustMeds'}</h1>
                 <p style={{ fontSize: '11pt', fontWeight: 800, margin: 0, color: '#10b981', textTransform: 'uppercase', letterSpacing: '3px' }}>Pharma Excellence</p>
               </div>
             </div>
@@ -624,8 +625,8 @@ const Billing: React.FC<BillingProps> = ({ medicines, onInvoiceCreated }) => {
             </div>
             <div style={{ padding: '4mm 10mm' }}>
               <p style={{ fontSize: '9pt', fontWeight: 900, textTransform: 'uppercase', color: '#94a3b8', marginBottom: '5mm', letterSpacing: '2px' }}>Store Address</p>
-              <h3 style={{ fontSize: '16pt', fontWeight: 900, margin: '0 0 2mm 0', color: '#0f172a' }}>TrustMeds Health Hub</h3>
-              <p style={{ fontSize: '11pt', color: '#64748b', margin: 0, lineHeight: 1.8 }}>Delhi Business District, NCR - 110001</p>
+              <h3 style={{ fontSize: '16pt', fontWeight: 900, margin: '0 0 2mm 0', color: '#0f172a' }}>{shopSettings?.shopName || 'TrustMeds Health Hub'}</h3>
+              <p style={{ fontSize: '11pt', color: '#64748b', margin: 0, lineHeight: 1.8 }}>{shopSettings?.address || 'Delhi Business District, NCR - 110001'}{shopSettings?.phone ? <><br/>Phone: {shopSettings.phone}</> : null}{shopSettings?.gstin ? <><br/>GSTIN: {shopSettings.gstin}</> : null}{shopSettings?.drugLicence ? <><br/>Drug Licence: {shopSettings.drugLicence}</> : null}</p>
             </div>
           </div>
           <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: '20mm' }}>
@@ -652,7 +653,13 @@ const Billing: React.FC<BillingProps> = ({ medicines, onInvoiceCreated }) => {
                 <span style={{ fontSize: '28pt', fontWeight: 900 }}>₹{lastInvoice?.totalAmount.toLocaleString('en-IN')}</span>
              </div>
           </div>
-          <div style={{ textAlign: 'center', marginTop: '30mm' }}>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '18mm' }}>
+            <div style={{ textAlign: 'center', width: '60mm' }}>
+              {shopSettings?.signatureDataUrl && <img src={shopSettings.signatureDataUrl} alt="Signature" style={{ maxWidth: '55mm', maxHeight: '22mm', objectFit: 'contain' }} />}
+              <div style={{ borderTop: '1px solid #94a3b8', marginTop: '3mm', paddingTop: '2mm', fontSize: '10pt', fontWeight: 700, color: '#475569' }}>Authorised Signatory{shopSettings?.shopName ? ` — ${shopSettings.shopName}` : ''}</div>
+            </div>
+          </div>
+          <div style={{ textAlign: 'center', marginTop: '16mm' }}>
             <p style={{ fontSize: '11pt', fontWeight: 800, color: '#0f172a' }}>Healing Happens Here.</p>
           </div>
         </div>
