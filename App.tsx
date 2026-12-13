@@ -38,57 +38,10 @@ import Reports from './components/Reports';
 import { cloudConfigured, getSession, onAuthChange, pullState, pushState } from './services/cloudSync';
 import { ShopSettings } from './types';
 
-// Mock Initial Data
-const INITIAL_MEDICINES: Medicine[] = [
-  { 
-    id: '1', 
-    name: 'Amoxicillin', 
-    genericName: 'Amoxicillin 500mg', 
-    brand: 'Novamox',
-    department: 'Pharmacy',
-    category: Category.CAPSULE, 
-    manufacturer: 'PharmaCorp', 
-    price: 150.00, 
-    minThreshold: 20,
-    barcode: '123456789',
-    ingredients: 'Amoxicillin Trihydrate',
-    batches: [
-      { id: 'b1', batchNumber: 'AMX-202', expiryDate: '2025-05-01', stock: 100, purchasePrice: 110 }
-    ]
-  },
-  { 
-    id: '2', 
-    name: 'Dettol Antiseptic', 
-    genericName: 'Chloroxylenol', 
-    brand: 'Dettol',
-    department: 'FMCG',
-    category: Category.GENERAL, 
-    manufacturer: 'Reckitt', 
-    price: 85.00, 
-    minThreshold: 10,
-    batches: [
-      { id: 'b3', batchNumber: 'DET-99', expiryDate: '2026-12-15', stock: 50, purchasePrice: 60 }
-    ]
-  }
-];
+// No demo data: a new shop starts empty and adds its own medicines.
+const INITIAL_MEDICINES: Medicine[] = [];
 
-const INITIAL_CUSTOMERS: Customer[] = [
-  {
-    id: 'CUST-1',
-    name: 'Aravind Swamy',
-    phone: '9876543210',
-    abhaId: 'AB-1234-5678',
-    isChronic: true,
-    createdAt: new Date().toISOString()
-  },
-  {
-    id: 'CUST-2',
-    name: 'Priya Verma',
-    phone: '8765432109',
-    isChronic: false,
-    createdAt: new Date().toISOString()
-  }
-];
+const INITIAL_CUSTOMERS: Customer[] = [];
 
 const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<any>(() => new URLSearchParams(window.location.search).get('tab') || 'dashboard');
@@ -198,13 +151,15 @@ const App: React.FC = () => {
     let lowStock = 0;
 
     medicines.forEach(med => {
-      const totalStock = getTotalStock(med);
+      const sellable = med.batches.filter(b => new Date(b.expiryDate) >= today);
+      const totalStock = sellable.reduce((a, b) => a + b.stock, 0);
       stockValue += med.price * totalStock;
       if (totalStock <= med.minThreshold) lowStock++;
       med.batches.forEach(batch => {
+        if (batch.stock <= 0) return;
         const expDate = new Date(batch.expiryDate);
         if (expDate > today && expDate <= new Date(today.getTime() + 90*24*60*60*1000)) expiring90++;
-        if (expDate <= new Date(today.getTime() + 30*24*60*60*1000)) expiring30++;
+        if (expDate > today && expDate <= new Date(today.getTime() + 30*24*60*60*1000)) expiring30++;
       });
     });
 
@@ -212,7 +167,15 @@ const App: React.FC = () => {
         .filter(inv => new Date(inv.date).toDateString() === today.toDateString())
         .reduce((acc, inv) => acc + inv.totalAmount, 0);
 
-    const totalExpenses = expenses.reduce((acc, exp) => acc + exp.amount, 0);
+    const monthStart = new Date(today.getFullYear(), today.getMonth(), 1);
+    const monthInvoices = invoices.filter(inv => new Date(inv.date) >= monthStart);
+    const monthSales = monthInvoices.reduce((a, i) => a + i.totalAmount, 0);
+    const monthCogs = monthInvoices.reduce((a, inv) => a + inv.items.reduce((x, it) => {
+      const med = medicines.find(m => m.id === it.medicineId);
+      const pp = med && med.batches.length ? med.batches.reduce((s2, b) => s2 + b.purchasePrice, 0) / med.batches.length : 0;
+      return x + pp * it.quantity;
+    }, 0), 0);
+    const totalExpenses = expenses.filter(e => new Date(e.date) >= monthStart).reduce((acc, exp) => acc + exp.amount, 0);
 
     return {
       totalStockValue: stockValue,
@@ -220,7 +183,7 @@ const App: React.FC = () => {
       expiringWithin30DaysCount: expiring30,
       outOfStockCount: lowStock,
       todaySales,
-      monthlyProfit: (todaySales * 0.2) - totalExpenses // Simple 20% margin estimation
+      monthlyProfit: monthSales - monthCogs - totalExpenses
     };
   }, [medicines, invoices, expenses]);
 
@@ -235,8 +198,9 @@ const App: React.FC = () => {
       if (soldItem) {
         let remainingToDeduct = soldItem.quantity;
         const sortedBatches = [...med.batches].sort((a, b) => new Date(a.expiryDate).getTime() - new Date(b.expiryDate).getTime());
+        const todayStr = new Date().toISOString().slice(0, 10);
         const newBatches = sortedBatches.map(batch => {
-          if (remainingToDeduct <= 0) return batch;
+          if (remainingToDeduct <= 0 || batch.expiryDate < todayStr) return batch; // expired stock is never sold
           if (batch.stock >= remainingToDeduct) {
             const updated = { ...batch, stock: batch.stock - remainingToDeduct };
             remainingToDeduct = 0;
@@ -295,7 +259,7 @@ const App: React.FC = () => {
         <div className="p-6 border-t border-slate-800 flex flex-col gap-4">
            <button onClick={() => setShowCloud(true)} title={syncStatus} className={`flex items-center gap-3 px-4 py-2 rounded-xl border ${cloudUser && isOnline ? 'border-emerald-900/50 bg-emerald-950/20 text-emerald-400' : 'border-slate-700 bg-slate-800/50 text-slate-300'}`}>
               <Cloud size={16} />
-              {isSidebarOpen && <span className="hidden md:inline text-[10px] font-black uppercase tracking-widest">{!isOnline ? 'Offline Mode' : cloudUser ? 'Cloud Synced' : 'Cloud Login'}</span>}
+              <span className="text-[10px] font-black uppercase tracking-widest">{!isOnline ? 'Offline' : cloudUser ? 'Synced' : 'Login'}</span>
            </button>
            <button onClick={() => setIsSidebarOpen(!isSidebarOpen)} className="p-4 text-slate-500 hover:text-white rounded-xl flex items-center justify-center">
             {isSidebarOpen ? <X size={20} /> : <Menu size={20} />}
@@ -314,6 +278,7 @@ const App: React.FC = () => {
           </div>
           <div className="flex items-center gap-3 md:gap-6">
             {stats.outOfStockCount>0 && <button onClick={()=>setActiveTab('inventory')} className="flex items-center gap-2 px-4 py-2 bg-rose-50 text-rose-600 rounded-full text-[10px] font-black uppercase tracking-widest border border-rose-200"><AlertTriangle size={12}/>{stats.outOfStockCount} low stock</button>}
+            <button onClick={()=>setShowCloud(true)} className="tm-btn px-4 py-2 bg-emerald-600 text-white rounded-full text-[10px] font-black uppercase tracking-widest shadow-lg shadow-emerald-600/30">{cloudUser ? 'Cloud Synced' : 'Cloud Login'}</button>
             <button onClick={()=>setDark(!dark)} title="Dark mode" className="tm-btn p-2.5 bg-slate-900 text-white rounded-full">{dark ? <Sun size={16}/> : <Moon size={16}/>}</button>
             <button onClick={()=>setShowShopSettings(true)} className="tm-btn px-4 py-2 bg-slate-900 text-white rounded-full text-[10px] font-black uppercase tracking-widest">Shop Settings</button>
             <button onClick={exportCSV} className="tm-btn hidden sm:inline-block px-4 py-2 bg-emerald-50 text-emerald-700 rounded-full text-[10px] font-black uppercase tracking-widest border border-emerald-200">Export CSV</button>

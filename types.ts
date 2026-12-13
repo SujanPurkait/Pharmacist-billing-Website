@@ -50,8 +50,10 @@ export interface Medicine {
   variants?: MedicineVariant[];
   ingredients?: string;
   image?: string;
-  barcode?: string; 
-  description?: string; 
+  barcode?: string;
+  description?: string;
+  gstRate?: number; // % e.g. 12
+  hsnCode?: string;
 }
 
 // Patient / Customer Management
@@ -91,6 +93,7 @@ export interface InvoiceItem {
   pricePerUnit: number;
   total: number;
   gstRate: number; // usually 12% or 18%
+  hsnCode?: string;
 }
 
 export interface Invoice {
@@ -102,6 +105,8 @@ export interface Invoice {
   items: InvoiceItem[];
   totalAmount: number;
   gstTotal: number;
+  subtotal?: number;
+  discountAmount?: number;
   paymentMethod: 'Cash' | 'Card' | 'UPI' | 'Due';
   paidAmount?: number;
   dueAmount?: number;
@@ -138,6 +143,7 @@ export interface ShopSettings {
   phone: string;
   gstin: string;
   drugLicence: string;
+  upiId?: string;
   logoDataUrl: string;
   signatureDataUrl: string;
 }
