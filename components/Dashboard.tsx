@@ -96,7 +96,7 @@ const Dashboard: React.FC<DashboardProps> = ({ stats, medicines, invoices }) => 
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
         {/* Sales Chart */}
-        <div className="lg:col-span-2 bg-white p-10 rounded-[48px] shadow-sm border border-slate-100 flex flex-col">
+        <div className="tm-chart lg:col-span-2 bg-white p-6 md:p-10 rounded-[48px] shadow-sm border border-slate-100 flex flex-col">
           <div className="flex items-center justify-between mb-10">
             <h3 className="text-xl font-black text-slate-900 tracking-tight">Financial Velocity</h3>
             <div className="flex bg-slate-100 p-1 rounded-xl">
@@ -109,7 +109,7 @@ const Dashboard: React.FC<DashboardProps> = ({ stats, medicines, invoices }) => 
               <AreaChart data={chartData}>
                 <defs>
                   <linearGradient id="colorSales" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#6366f1" stopOpacity={0.1}/>
+                    <stop offset="5%" stopColor="#6366f1" stopOpacity={0.35}/>
                     <stop offset="95%" stopColor="#6366f1" stopOpacity={0}/>
                   </linearGradient>
                 </defs>
@@ -120,14 +120,14 @@ const Dashboard: React.FC<DashboardProps> = ({ stats, medicines, invoices }) => 
                   formatter={(value: any) => [`₹${value.toLocaleString('en-IN')}`, "Sales"]}
                   contentStyle={{borderRadius: '24px', border: 'none', boxShadow: '0 25px 50px -12px rgb(0 0 0 / 0.15)', padding: '16px'}} 
                 />
-                <Area type="monotone" dataKey="sales" stroke="#6366f1" strokeWidth={4} fillOpacity={1} fill="url(#colorSales)" />
+                <Area type="monotone" dataKey="sales" stroke="#6366f1" strokeWidth={4} dot={{r:4,fill:"#6366f1",stroke:"#fff",strokeWidth:2}} activeDot={{r:6}} fillOpacity={1} fill="url(#colorSales)" />
               </AreaChart>
             </ResponsiveContainer>
           </div>
         </div>
 
         {/* Refill Pipeline Widget */}
-        <div className="bg-white p-10 rounded-[48px] shadow-sm border border-slate-100 flex flex-col">
+        <div className="bg-white p-6 md:p-10 rounded-[48px] shadow-sm border border-slate-100 flex flex-col">
           <div className="flex items-center justify-between mb-8">
              <h3 className="text-xl font-black text-slate-900 tracking-tight flex items-center gap-3">
                <CalendarCheck className="text-indigo-600" size={24} />
@@ -186,9 +186,9 @@ const Dashboard: React.FC<DashboardProps> = ({ stats, medicines, invoices }) => 
 };
 
 const StatCard = ({ title, value, icon, trend, color }: { title: string, value: string, icon: React.ReactNode, trend: string, color: string }) => (
-  <div className="bg-white p-8 rounded-[44px] shadow-sm border border-slate-100 transition-all hover:shadow-xl group">
+  <div className="tm-stat bg-white p-8 rounded-[44px] shadow-sm border border-slate-100 transition-all hover:shadow-xl group">
     <div className="flex justify-between items-start mb-6">
-      <div className={`${color} p-4 rounded-2xl shadow-inner`}>
+      <div className={`${color} tm-icon3d p-4 rounded-2xl shadow-inner`}>
         {icon}
       </div>
       <span className={`text-[10px] font-black px-3 py-1 rounded-full uppercase tracking-tighter ${trend.includes('+') ? 'bg-emerald-50 text-emerald-600' : trend === 'Critical' ? 'bg-rose-100 text-rose-600' : 'bg-slate-100 text-slate-600'}`}>

@@ -52,7 +52,8 @@ const Billing: React.FC<BillingProps> = ({ medicines, onInvoiceCreated, shopSett
   const [isChronic, setIsChronic] = useState(false);
   const [treatmentDuration, setTreatmentDuration] = useState('30');
   const [cart, setCart] = useState<InvoiceItem[]>([]);
-  const [paymentMethod, setPaymentMethod] = useState<'Cash' | 'Card' | 'UPI'>('UPI');
+  const [paymentMethod, setPaymentMethod] = useState<'Cash' | 'Card' | 'UPI' | 'Due'>('UPI');
+  const [paidAmount, setPaidAmount] = useState('');
   const [merchantVpa, setMerchantVpa] = useState('trustmeds@okaxis');
   const [searchTerm, setSearchTerm] = useState('');
   const [isSuccessModalOpen, setIsSuccessModalOpen] = useState(false);
@@ -174,6 +175,8 @@ const Billing: React.FC<BillingProps> = ({ medicines, onInvoiceCreated, shopSett
       totalAmount,
       gstTotal,
       paymentMethod,
+      paidAmount: paymentMethod === 'Due' ? Math.min(totalAmount, Number(paidAmount) || 0) : totalAmount,
+      dueAmount: paymentMethod === 'Due' ? Math.max(0, totalAmount - (Number(paidAmount) || 0)) : 0,
       refillReminder,
       isChronic,
       treatmentDuration: isChronic ? parseInt(treatmentDuration) : undefined
@@ -492,6 +495,14 @@ const Billing: React.FC<BillingProps> = ({ medicines, onInvoiceCreated, shopSett
                   </div>
                 </div>
                 <span className="text-slate-900 text-4xl font-black tracking-tighter">₹{cart.reduce((a,b)=>a+b.total,0).toLocaleString('en-IN')}</span>
+              </div>
+              <div className="flex gap-2 flex-wrap">
+                {(['Cash','UPI','Card','Due'] as const).map(m => (
+                  <button key={m} onClick={() => setPaymentMethod(m)} className={`px-4 py-2 rounded-full text-[10px] font-black uppercase tracking-widest border ${paymentMethod===m ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-slate-500 border-slate-200'}`}>{m === 'Due' ? 'Due / Baki' : m}</button>
+                ))}
+                {paymentMethod === 'Due' && (
+                  <input type="number" placeholder="Paid now ₹ (blank = full due)" value={paidAmount} onChange={e=>setPaidAmount(e.target.value)} className="flex-1 min-w-[160px] px-4 py-2 bg-rose-50 border border-rose-200 rounded-full text-xs font-black text-rose-600 outline-none" />
+                )}
               </div>
               <button 
                 onClick={handleCheckout}
