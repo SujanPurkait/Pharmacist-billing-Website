@@ -18,12 +18,9 @@ import {
   Wallet,
   BarChart3,
   Users,
-  Cloud,
-  FileBarChart,
-  Moon,
-  Sun
+  Cloud
 } from 'lucide-react';
-import { Medicine, Category, Invoice, DashboardStats, Batch, ReturnLog, Expense, Transaction, Customer, SupplierDue } from './types';
+import { Medicine, Category, Invoice, DashboardStats, Batch, ReturnLog, Expense, Transaction, Customer } from './types';
 import Dashboard from './components/Dashboard';
 import Inventory from './components/Inventory';
 import Billing from './components/Billing';
@@ -34,7 +31,6 @@ import Analytics from './components/Analytics';
 import Customers from './components/Customers';
 import ShopSettingsModal from './components/ShopSettingsModal';
 import CloudLoginModal from './components/CloudLoginModal';
-import Reports from './components/Reports';
 import { cloudConfigured, getSession, onAuthChange, pullState, pushState } from './services/cloudSync';
 import { ShopSettings } from './types';
 
@@ -91,16 +87,13 @@ const INITIAL_CUSTOMERS: Customer[] = [
 ];
 
 const App: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<any>(() => new URLSearchParams(window.location.search).get('tab') || 'dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'inventory' | 'billing' | 'accounting' | 'analytics' | 'expiry' | 'procurement' | 'customers'>('dashboard');
   const load = <T,>(key: string, fallback: T): T => { try { const v = localStorage.getItem('trustmeds:'+key); return v ? JSON.parse(v) : fallback; } catch { return fallback; } };
   const [medicines, setMedicines] = useState<Medicine[]>(() => load('medicines', INITIAL_MEDICINES));
   const [customers, setCustomers] = useState<Customer[]>(() => load('customers', INITIAL_CUSTOMERS));
   const [invoices, setInvoices] = useState<Invoice[]>(() => load('invoices', []));
   const [expenses, setExpenses] = useState<Expense[]>(() => load('expenses', []));
   const [returnLogs, setReturnLogs] = useState<ReturnLog[]>(() => load('returnLogs', []));
-  const [suppliers, setSuppliers] = useState<SupplierDue[]>(() => load('suppliers', []));
-  const [dark, setDark] = useState(() => { try { return localStorage.getItem('trustmeds:dark') === '1'; } catch { return false; } });
-  const [globalQ, setGlobalQ] = useState('');
   const [shopSettings, setShopSettings] = useState<ShopSettings>(() => load('shopSettings', { shopName: 'TrustMeds', ownerName: '', address: '', phone: '', gstin: '', drugLicence: '', logoDataUrl: '', signatureDataUrl: '' }));
   const [showShopSettings, setShowShopSettings] = useState(false);
   const [showCloud, setShowCloud] = useState(false);
@@ -131,11 +124,10 @@ const App: React.FC = () => {
           if (Array.isArray(remote.expenses)) setExpenses(remote.expenses);
           if (Array.isArray(remote.returnLogs)) setReturnLogs(remote.returnLogs);
           if (remote.shopSettings) setShopSettings(remote.shopSettings);
-          if (Array.isArray(remote.suppliers)) setSuppliers(remote.suppliers);
           setTimeout(() => { applyingRemote.current = false; }, 500);
           setSyncStatus('Synced ✓ (downloaded from cloud)');
         } else {
-          await pushState(cloudUser.id, { medicines, customers, invoices, expenses, returnLogs, shopSettings, suppliers } as any);
+          await pushState(cloudUser.id, { medicines, customers, invoices, expenses, returnLogs, shopSettings } as any);
           setSyncStatus('Synced ✓ (uploaded to cloud)');
         }
       } catch (e:any) { setSyncStatus('Sync failed: ' + (e?.message || 'check connection')); }
@@ -146,12 +138,12 @@ const App: React.FC = () => {
   useEffect(() => {
     if (!cloudUser || applyingRemote.current) return;
     const t = setTimeout(() => {
-      pushState(cloudUser.id, { medicines, customers, invoices, expenses, returnLogs, shopSettings, suppliers } as any)
+      pushState(cloudUser.id, { medicines, customers, invoices, expenses, returnLogs, shopSettings } as any)
         .then(() => setSyncStatus('Synced ✓ ' + new Date().toLocaleTimeString()))
         .catch((e:any) => setSyncStatus('Sync failed: ' + (e?.message || 'offline?')));
     }, 1200);
     return () => clearTimeout(t);
-  }, [cloudUser, medicines, customers, invoices, expenses, returnLogs, shopSettings, suppliers]);
+  }, [cloudUser, medicines, customers, invoices, expenses, returnLogs, shopSettings]);
   useEffect(() => { try { localStorage.setItem('trustmeds:shopSettings', JSON.stringify(shopSettings)); } catch {} }, [shopSettings]);
   useEffect(() => { try {
     localStorage.setItem('trustmeds:medicines', JSON.stringify(medicines));
@@ -159,9 +151,7 @@ const App: React.FC = () => {
     localStorage.setItem('trustmeds:invoices', JSON.stringify(invoices));
     localStorage.setItem('trustmeds:expenses', JSON.stringify(expenses));
     localStorage.setItem('trustmeds:returnLogs', JSON.stringify(returnLogs));
-    localStorage.setItem('trustmeds:suppliers', JSON.stringify(suppliers));
-    localStorage.setItem('trustmeds:dark', dark ? '1' : '0');
-  } catch {} }, [medicines, customers, invoices, expenses, returnLogs, suppliers, dark]);
+  } catch {} }, [medicines, customers, invoices, expenses, returnLogs]);
   const exportCSV = () => {
     const rows = [['Name','Generic','Brand','Category','Manufacturer','Price','Stock','MinThreshold','Barcode'],
       ...medicines.map(m=>[m.name,m.genericName||'',m.brand||'',m.category,m.manufacturer||'',m.price,m.batches.reduce((a,b)=>a+b.stock,0),m.minThreshold,m.barcode||''])];
@@ -194,7 +184,6 @@ const App: React.FC = () => {
     const today = new Date();
     let stockValue = 0;
     let expiring90 = 0;
-    let expiring30 = 0;
     let lowStock = 0;
 
     medicines.forEach(med => {
@@ -204,7 +193,6 @@ const App: React.FC = () => {
       med.batches.forEach(batch => {
         const expDate = new Date(batch.expiryDate);
         if (expDate > today && expDate <= new Date(today.getTime() + 90*24*60*60*1000)) expiring90++;
-        if (expDate <= new Date(today.getTime() + 30*24*60*60*1000)) expiring30++;
       });
     });
 
@@ -217,7 +205,7 @@ const App: React.FC = () => {
     return {
       totalStockValue: stockValue,
       expiringSoonCount: expiring90,
-      expiringWithin30DaysCount: expiring30,
+      expiringWithin30DaysCount: 0,
       outOfStockCount: lowStock,
       todaySales,
       monthlyProfit: (todaySales * 0.2) - totalExpenses // Simple 20% margin estimation
@@ -262,17 +250,16 @@ const App: React.FC = () => {
     { id: 'analytics', label: 'Analytics', icon: <BarChart3 size={20} /> },
     { id: 'expiry', label: 'Expiry Tracker', icon: <Clock size={20} /> },
     { id: 'procurement', label: 'Procurement', icon: <ClipboardList size={20} /> },
-    { id: 'reports', label: 'Reports & Tools', icon: <FileBarChart size={20} /> },
   ];
 
   return (
-    <div className={`flex h-screen overflow-hidden ${dark ? 'tm-dark' : ''}`}>
-      <aside className={`${isSidebarOpen ? 'w-20 md:w-64' : 'w-20 md:w-24'} tm-sidebar bg-[#0F172A] transition-all duration-500 flex flex-col no-print`}>
+    <div className="flex h-screen bg-slate-50 overflow-hidden">
+      <aside className={`${isSidebarOpen ? 'w-64' : 'w-24'} bg-[#0F172A] transition-all duration-500 flex flex-col no-print`}>
         <div className="p-8 flex items-center gap-4">
           {shopSettings.logoDataUrl
-            ? <img src={shopSettings.logoDataUrl} alt="Shop logo" className="h-12 w-12 object-contain bg-white rounded-2xl shadow-xl tm-icon3d" />
-            : <div className="tm-logo bg-emerald-500 p-3 rounded-2xl shadow-xl shadow-emerald-500/30"><Zap className="text-white" size={24} fill="white" /></div>}
-          {isSidebarOpen && <span className="hidden md:inline text-white font-black text-2xl tracking-tighter drop-shadow">{shopSettings.shopName || 'TrustMeds'}</span>}
+            ? <img src={shopSettings.logoDataUrl} alt="Shop logo" className="h-12 w-12 object-contain bg-white rounded-2xl shadow-xl" />
+            : <div className="bg-emerald-500 p-3 rounded-2xl shadow-xl shadow-emerald-500/30"><Zap className="text-white" size={24} fill="white" /></div>}
+          {isSidebarOpen && <span className="text-white font-black text-2xl tracking-tighter">{shopSettings.shopName || 'TrustMeds'}</span>}
         </div>
 
         <nav className="flex-1 px-4 mt-8 space-y-2">
@@ -280,14 +267,14 @@ const App: React.FC = () => {
             <button
               key={item.id}
               onClick={() => setActiveTab(item.id as any)}
-              className={`tm-nav w-full flex items-center gap-4 p-4 rounded-2xl transition-all ${
+              className={`w-full flex items-center gap-4 p-4 rounded-2xl transition-all ${
                 activeTab === item.id 
-                ? 'tm-nav-active bg-emerald-600 text-white shadow-2xl shadow-emerald-600/40 translate-x-1' 
+                ? 'bg-emerald-600 text-white shadow-2xl shadow-emerald-600/40 translate-x-1' 
                 : 'text-slate-400 hover:bg-slate-800 hover:text-white'
               }`}
             >
               {item.icon}
-              {isSidebarOpen && <span className="hidden md:inline font-bold text-sm tracking-wide">{item.label}</span>}
+              {isSidebarOpen && <span className="font-bold text-sm tracking-wide">{item.label}</span>}
             </button>
           ))}
         </nav>
@@ -295,7 +282,7 @@ const App: React.FC = () => {
         <div className="p-6 border-t border-slate-800 flex flex-col gap-4">
            <button onClick={() => setShowCloud(true)} title={syncStatus} className={`flex items-center gap-3 px-4 py-2 rounded-xl border ${cloudUser && isOnline ? 'border-emerald-900/50 bg-emerald-950/20 text-emerald-400' : 'border-slate-700 bg-slate-800/50 text-slate-300'}`}>
               <Cloud size={16} />
-              {isSidebarOpen && <span className="hidden md:inline text-[10px] font-black uppercase tracking-widest">{!isOnline ? 'Offline Mode' : cloudUser ? 'Cloud Synced' : 'Cloud Login'}</span>}
+              {isSidebarOpen && <span className="text-[10px] font-black uppercase tracking-widest">{!isOnline ? 'Offline Mode' : cloudUser ? 'Cloud Synced' : 'Cloud Login'}</span>}
            </button>
            <button onClick={() => setIsSidebarOpen(!isSidebarOpen)} className="p-4 text-slate-500 hover:text-white rounded-xl flex items-center justify-center">
             {isSidebarOpen ? <X size={20} /> : <Menu size={20} />}
@@ -304,7 +291,7 @@ const App: React.FC = () => {
       </aside>
 
       <main className="flex-1 flex flex-col overflow-hidden">
-        <header className="tm-header min-h-20 bg-white/80 backdrop-blur-md border-b border-slate-100 flex flex-wrap items-center justify-between gap-3 px-4 py-3 md:px-10 no-print z-10">
+        <header className="h-20 bg-white/80 backdrop-blur-md border-b border-slate-100 flex items-center justify-between px-10 no-print z-10">
           <div className="flex items-center gap-8">
             <h1 className="text-2xl font-black text-slate-900 capitalize tracking-tight">{activeTab.replace('-', ' ')}</h1>
             <div className="hidden lg:flex items-center gap-2 px-4 py-2 bg-slate-100 rounded-full text-[10px] font-black text-slate-500 uppercase tracking-widest border border-slate-200">
@@ -312,41 +299,28 @@ const App: React.FC = () => {
                Admin Session • TrustMeds Central
             </div>
           </div>
-          <div className="flex items-center gap-3 md:gap-6">
+          <div className="flex items-center gap-6">
             {stats.outOfStockCount>0 && <button onClick={()=>setActiveTab('inventory')} className="flex items-center gap-2 px-4 py-2 bg-rose-50 text-rose-600 rounded-full text-[10px] font-black uppercase tracking-widest border border-rose-200"><AlertTriangle size={12}/>{stats.outOfStockCount} low stock</button>}
-            <button onClick={()=>setDark(!dark)} title="Dark mode" className="tm-btn p-2.5 bg-slate-900 text-white rounded-full">{dark ? <Sun size={16}/> : <Moon size={16}/>}</button>
-            <button onClick={()=>setShowShopSettings(true)} className="tm-btn px-4 py-2 bg-slate-900 text-white rounded-full text-[10px] font-black uppercase tracking-widest">Shop Settings</button>
-            <button onClick={exportCSV} className="tm-btn hidden sm:inline-block px-4 py-2 bg-emerald-50 text-emerald-700 rounded-full text-[10px] font-black uppercase tracking-widest border border-emerald-200">Export CSV</button>
-            <label className="tm-btn hidden sm:inline-block px-4 py-2 bg-slate-100 text-slate-600 rounded-full text-[10px] font-black uppercase tracking-widest border border-slate-200 cursor-pointer">Import CSV<input type="file" accept=".csv" className="hidden" onChange={e=>{const f=e.target.files?.[0]; if(f) importCSV(f); e.target.value='';}} /></label>
-            <div className="relative hidden xl:block">
+            <button onClick={()=>setShowShopSettings(true)} className="px-4 py-2 bg-slate-900 text-white rounded-full text-[10px] font-black uppercase tracking-widest">Shop Settings</button>
+            <button onClick={exportCSV} className="px-4 py-2 bg-emerald-50 text-emerald-700 rounded-full text-[10px] font-black uppercase tracking-widest border border-emerald-200">Export CSV</button>
+            <label className="px-4 py-2 bg-slate-100 text-slate-600 rounded-full text-[10px] font-black uppercase tracking-widest border border-slate-200 cursor-pointer">Import CSV<input type="file" accept=".csv" className="hidden" onChange={e=>{const f=e.target.files?.[0]; if(f) importCSV(f); e.target.value='';}} /></label>
+            <div className="relative">
               <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-300" size={18} />
-              <input type="text" value={globalQ} onChange={e=>setGlobalQ(e.target.value)} placeholder="Medicine search — name / generic / brand..." className="pl-12 pr-6 py-3 bg-slate-50 rounded-2xl text-xs font-bold border-none focus:ring-2 focus:ring-emerald-500 w-52 2xl:w-72 transition-all" />
-              {globalQ.trim().length > 1 && (
-                <div className="absolute right-0 top-full mt-2 w-96 max-h-80 overflow-y-auto bg-white rounded-3xl shadow-2xl border border-slate-100 p-2 z-50">
-                  {medicines.filter(m => (m.name+' '+m.genericName+' '+m.brand+' '+(m.barcode||'')).toLowerCase().includes(globalQ.toLowerCase())).slice(0,12).map(m => {
-                    const stock = m.batches.reduce((a,b)=>a+b.stock,0);
-                    return <button key={m.id} onClick={()=>{setActiveTab('inventory'); setGlobalQ('');}} className="w-full text-left px-4 py-3 rounded-2xl hover:bg-emerald-50 flex justify-between gap-3">
-                      <span className="text-sm font-black text-slate-800">{m.name}<span className="block text-[10px] font-bold text-slate-400">{m.genericName} · {m.brand}</span></span>
-                      <span className={`text-xs font-black ${stock<=m.minThreshold?'text-rose-600':'text-emerald-600'}`}>Stock {stock}<span className="block text-slate-400">₹{m.price}</span></span>
-                    </button>;
-                  })}
-                  {medicines.filter(m => (m.name+' '+m.genericName+' '+m.brand).toLowerCase().includes(globalQ.toLowerCase())).length===0 &&
-                    <p className="px-4 py-3 text-sm font-bold text-slate-400">No medicine found</p>}
-                </div>)}
+              <input type="text" placeholder="Global Inventory Search..." className="pl-12 pr-6 py-3 bg-slate-50 rounded-2xl text-xs font-bold border-none focus:ring-2 focus:ring-emerald-500 w-72 transition-all" />
             </div>
             <button onClick={()=>setShowShopSettings(true)} title="Business owner — click to edit in Shop Settings" className="flex items-center gap-3 pl-6 border-l border-slate-100 text-left">
-              <div className="text-right hidden sm:block">
+              <div className="text-right">
                 <p className="text-[10px] font-black text-slate-700 uppercase leading-none max-w-[160px] truncate">{ownerDisplayName}</p>
                 <p className="text-[9px] font-bold text-emerald-500 uppercase mt-1">Business Owner</p>
               </div>
-              <div className="tm-avatar h-12 w-12 bg-slate-900 rounded-2xl flex items-center justify-center text-white font-black text-lg border-2 border-slate-100 shadow-sm">
+              <div className="h-12 w-12 bg-slate-900 rounded-2xl flex items-center justify-center text-white font-black text-lg border-2 border-slate-100 shadow-sm">
                 {ownerInitials}
               </div>
             </button>
           </div>
         </header>
 
-        <div className="flex-1 overflow-y-auto p-4 md:p-10 custom-scrollbar">
+        <div className="flex-1 overflow-y-auto p-10 custom-scrollbar">
           {activeTab === 'dashboard' && <Dashboard stats={stats} medicines={medicines} invoices={invoices} />}
           {activeTab === 'inventory' && <Inventory medicines={medicines} onUpdate={updateMedicine} onAdd={(m)=>setMedicines([...medicines, m])} onDelete={(id)=>setMedicines(medicines.filter(x=>x.id!==id))} />}
           {activeTab === 'billing' && <Billing medicines={medicines} onInvoiceCreated={createInvoice} shopSettings={shopSettings} />}
@@ -354,14 +328,6 @@ const App: React.FC = () => {
           {activeTab === 'analytics' && <Analytics medicines={medicines} invoices={invoices} />}
           {activeTab === 'expiry' && <ExpiryTracker medicines={medicines} onUpdateMedicine={updateMedicine} onAddReturnLog={(log)=>setReturnLogs(prev=>[log,...prev])} returnLogs={returnLogs} />}
           {activeTab === 'procurement' && <Procurement medicines={medicines} />}
-          {activeTab === 'reports' && <Reports medicines={medicines} invoices={invoices} customers={customers} expenses={expenses} shopSettings={shopSettings}
-            suppliers={suppliers} setSuppliers={setSuppliers}
-            onMarkDuePaid={(id)=>setInvoices(prev=>prev.map(i=>i.id===id?{...i,paidAmount:i.totalAmount,dueAmount:0}:i))}
-            getBackup={()=>({ medicines, customers, invoices, expenses, returnLogs, shopSettings, suppliers, exportedAt:new Date().toISOString() })}
-            onRestore={(d)=>{ if(Array.isArray(d.medicines))setMedicines(d.medicines); if(Array.isArray(d.customers))setCustomers(d.customers);
-              if(Array.isArray(d.invoices))setInvoices(d.invoices); if(Array.isArray(d.expenses))setExpenses(d.expenses);
-              if(Array.isArray(d.returnLogs))setReturnLogs(d.returnLogs); if(Array.isArray(d.suppliers))setSuppliers(d.suppliers);
-              if(d.shopSettings)setShopSettings(d.shopSettings); }} />}
           {activeTab === 'customers' && <Customers customers={customers} onAdd={(c)=>setCustomers([...customers, c])} onUpdate={(c)=>setCustomers(customers.map(x=>x.id===c.id?c:x))} onDelete={(id)=>setCustomers(customers.filter(x=>x.id!==id))} />}
         </div>
       </main>
